@@ -10,6 +10,8 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: true,
+      trim:true,
+      lowercase:true,
       unique: true,
     },
 
@@ -26,3 +28,7 @@ const userSchema = new mongoose.Schema(
   { timestamps: true },
 );
 export default mongoose.model("User", userSchema);
+
+
+const mongoose = require('mongoose');
+

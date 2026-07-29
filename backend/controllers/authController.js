@@ -24,10 +24,23 @@ export const registerUser = async (req, res) => {
         message: "Enter all required fields",
       });
     }
+
+const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+if(!emailRegex.test(email)){
+    return res.status(400).json({
+        message:"Invalid Email"
+    })
+}
+if(password.length<8){
+    return res.status(400).json({
+        message:"Password must be at least 8 character long"
+    })
+}
+
     const userExists = await User.findOne({ email });
     if (userExists) {
       return res.status(400).json({
-        message: "user already exist",
+        message: "User already exists",
       });
     }
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -36,7 +49,7 @@ export const registerUser = async (req, res) => {
       name,
       email,
       password: hashedPassword,
-      role: role || "patient",
+      role: role || "Patient",
     });
 
     return res.status(201).json({
@@ -48,7 +61,7 @@ export const registerUser = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({
-      message: `servor error: ${error.message}`,
+      message: `Server error: ${error.message}`,
     });
   }
 };
@@ -65,7 +78,7 @@ export const loginUser = async (req, res) => {
 
     if (!user) {
       return res.status(401).json({
-        message: "Invalid email and Password",
+        message: "Invalid email or Password",
       });
     }
     const isPasswordMatch = await bcrypt.compare(password, user.password);
@@ -84,7 +97,7 @@ export const loginUser = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({
-      message: `server error: ${error.message}`,
+      message: `Server error: ${error.message}`,
     });
   }
 };
