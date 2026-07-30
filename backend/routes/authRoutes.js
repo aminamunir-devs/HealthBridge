@@ -21,6 +21,15 @@ router.get("/doctor-only", protect, authorizeRoles("Doctor"), (req, res) => {
   res.json({ message: "Welcome Doctor! Access granted." });
 });
 
+// GET /api/auth/doctors -> Returns all users with role 'Doctor'
+router.get("/doctors", protect, async (req, res) => {
+  try {
+    const doctors = await User.find({ role: "Doctor" }).select("name email _id");
+    res.status(200).json({ success: true, data: doctors });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
 router.get("/me", protect, getMe);
 
 export default router;
