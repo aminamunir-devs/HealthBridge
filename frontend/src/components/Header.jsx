@@ -1,16 +1,13 @@
 
-
-export default function Header() {
-  const user =
-    JSON.parse(localStorage.getItem("user")) || {
-      name: "Dr. Alex",
-      role: "Doctor",
-    };
-
+export default function Header({ user, onLogout }) {
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    window.location.reload();
+    if (onLogout) {
+      onLogout();
+    } else {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      window.location.reload();
+    }
   };
 
   return (
@@ -52,10 +49,10 @@ export default function Header() {
         <div className="flex items-center gap-4">
           <div className="text-right hidden sm:block">
             <p className="text-sm font-semibold text-gray-800 leading-none">
-              {user.name}
+              {user?.name || "User"}
             </p>
 
-            <p className="text-xs text-gray-400 mt-1">{user.role}</p>
+            <p className="text-xs text-gray-400 mt-1">{user?.role || "Staff"}</p>
           </div>
 
           <button
