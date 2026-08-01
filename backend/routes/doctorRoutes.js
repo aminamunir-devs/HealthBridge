@@ -6,20 +6,17 @@ import {
   updateDoctor,
   deleteDoctor,
 } from '../controllers/doctorController.js';
-
-
-import { protect } from '../middleware/authMiddleware.js';
-
-
-import { authorizeRoles } from '../middleware/roleMiddleware.js';
+import { protect, admin } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
+
+router.use(protect);
 
 router.get('/', getDoctors);
 router.get('/:id', getDoctorById);
 
-router.post('/', protect, authorizeRoles('Admin'), createDoctor);
-router.put('/:id', protect, authorizeRoles('Admin'), updateDoctor);
-router.delete('/:id', protect, authorizeRoles('Admin'), deleteDoctor);
+router.post('/', admin, createDoctor);
+router.put('/:id', admin, updateDoctor);
+router.delete('/:id', admin, deleteDoctor);
 
 export default router;

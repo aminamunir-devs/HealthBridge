@@ -11,10 +11,7 @@ export default function EditDoctorModal({ isOpen, onClose, doctor, onDoctorUpdat
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  // Pre-fill form when a doctor is selected
-// Pre-fill form when a doctor is selected
-  useEffect(() => {
+useEffect(() => {
     if (doctor) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setFormData({
@@ -41,6 +38,15 @@ export default function EditDoctorModal({ isOpen, onClose, doctor, onDoctorUpdat
     setLoading(true);
     setError('');
 
+    const formattedAvailability = formData.availability
+      ? formData.availability.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+
+    const payload = {
+      ...formData,
+      availability: formattedAvailability,
+    };
+
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(`/api/doctors/${doctor._id}`, {
@@ -49,7 +55,7 @@ export default function EditDoctorModal({ isOpen, onClose, doctor, onDoctorUpdat
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`,
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json();

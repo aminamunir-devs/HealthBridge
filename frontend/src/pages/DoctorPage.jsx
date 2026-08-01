@@ -1,22 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import AddDoctorModal from '../components/AddDoctorModal';
-import EditDoctorModal from '../components/EditDoctorModal'; // 1. Import Edit Modal
+import EditDoctorModal from '../components/EditDoctorModal';
 
 export default function DoctorPage({ user }) {
   const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  
-  // Modals state
+
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingDoctor, setEditingDoctor] = useState(null); // 2. Selected doctor state for edit
+  const [editingDoctor, setEditingDoctor] = useState(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('');
 
-  const fetchDoctors = async () => {
+  const fetchDoctors = useCallback(async (isMounted = true) => {
     try {
-      setLoading(true);
       const token = localStorage.getItem('token');
 
       const response = await fetch('/api/doctors', {
@@ -26,6 +24,8 @@ export default function DoctorPage({ user }) {
       });
 
       const data = await response.json();
+
+      if (!isMounted) return;
 
       if (Array.isArray(data)) {
         setDoctors(data);
@@ -37,16 +37,27 @@ export default function DoctorPage({ user }) {
         setError(data.message || 'Failed to load doctors');
       }
     } catch (err) {
-      console.error(err);
-      setError('Server connection error. Please try again.');
+      if (isMounted) {
+        console.error(err);
+        setError('Server connection error. Please try again.');
+      }
     } finally {
-      setLoading(false);
+      if (isMounted) {
+        setLoading(false);
+      }
     }
-  };
-useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchDoctors();
   }, []);
+
+ useEffect(() => {
+    let isMounted = true;
+    
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchDoctors(isMounted);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [fetchDoctors]);
 
   const handleDeleteDoctor = async (id) => {
     if (!window.confirm('Are you sure you want to delete this doctor?')) return;
@@ -97,7 +108,6 @@ useEffect(() => {
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">
@@ -118,7 +128,6 @@ useEffect(() => {
         )}
       </div>
 
-      {/* Search and Filters */}
       <div className="flex flex-col sm:flex-row gap-4 bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
         <div className="flex-1">
           <input
@@ -152,7 +161,6 @@ useEffect(() => {
         </div>
       )}
 
-      {/* Doctors Grid */}
       {filteredDoctors.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-xl border border-gray-200 shadow-sm">
           <p className="text-gray-500 text-sm">No doctors match your filter criteria.</p>
@@ -185,7 +193,6 @@ useEffect(() => {
                     </div>
                   </div>
 
-                  {/* 3. Action Buttons (Edit & Delete) for Admin */}
                   {user?.role === 'Admin' && (
                     <div className="flex items-center gap-1.5">
                       <button
@@ -240,14 +247,12 @@ useEffect(() => {
         </div>
       )}
 
-      {/* Add Doctor Modal */}
       <AddDoctorModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onDoctorAdded={fetchDoctors}
       />
 
-      {/* 4. Render Edit Doctor Modal */}
       <EditDoctorModal
         isOpen={Boolean(editingDoctor)}
         doctor={editingDoctor}
