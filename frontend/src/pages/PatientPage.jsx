@@ -3,7 +3,7 @@ import PatientList from "../components/PatientList";
 import PatientFormModal from "../components/PatientFormModal";
 import DeleteModal from "../components/DeleteModal";
 
-export default function PatientPage() {
+export default function PatientPage({ user }) {
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState("");
 
@@ -47,7 +47,6 @@ export default function PatientPage() {
         if (isMounted && result.success) {
           setPatients(result.data);
         } else if (isMounted && Array.isArray(result)) {
-          
           setPatients(result);
         }
       } catch (err) {
@@ -62,7 +61,6 @@ export default function PatientPage() {
     };
   }, [search]);
 
-  
   const refreshPatients = async () => {
     try {
       const token = localStorage.getItem("token");
@@ -100,7 +98,7 @@ export default function PatientPage() {
       _id: patient._id,
       name: patient.name,
       email: patient.email || "",
-      password: "", // Leave blank on edit unless updating
+      password: "",
       age: patient.age || "",
       gender: patient.gender || "Male",
       contact: patient.contact || "",
@@ -120,7 +118,6 @@ export default function PatientPage() {
     const token = localStorage.getItem("token");
     const isEdit = Boolean(formData._id);
 
-    // If creating a new patient, route to Admin Register endpoint with role: "Patient"
     const url = isEdit ? `/api/patients/${formData._id}` : "/api/auth/register";
     const method = isEdit ? "PUT" : "POST";
 
@@ -181,6 +178,9 @@ export default function PatientPage() {
     }
   };
 
+  // Gate patient registration action to Admins only
+  const canAddPatient = user?.role === "Admin";
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 sm:p-8">
       <div className="max-w-6xl mx-auto">
@@ -190,7 +190,8 @@ export default function PatientPage() {
           setSearch={setSearch}
           onEdit={handleOpenEdit}
           onDelete={(id) => setDeleteId(id)}
-          onAddNew={handleOpenAdd}
+          onAddNew={canAddPatient ? handleOpenAdd : null}
+          user={user}
         />
 
         <PatientFormModal

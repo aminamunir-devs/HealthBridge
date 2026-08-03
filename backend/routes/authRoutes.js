@@ -1,7 +1,6 @@
 import express from "express";
 import { loginUser, registerUserByAdmin, getMe } from "../controllers/authController.js";
-import { protect } from "../middleware/authMiddleware.js";
-import { authorizeRoles } from "../middleware/roleMiddleware.js";
+import { protect, authorizeRoles } from "../middleware/authMiddleware.js";
 import loginLimiter from "../middleware/rateLimiter.js";
 import User from "../models/User.js";
 
@@ -9,9 +8,7 @@ const router = express.Router();
 
 router.post('/register', protect, authorizeRoles('Admin'), registerUserByAdmin);
 
-
 router.post("/login", loginLimiter, loginUser);
-
 
 router.get("/admin-only", protect, authorizeRoles("Admin"), (req, res) => {
   res.json({ message: "Welcome Admin! Access granted." });
