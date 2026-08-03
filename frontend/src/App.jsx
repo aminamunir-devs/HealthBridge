@@ -1,11 +1,11 @@
-import  { useState } from 'react';
+import { useState, } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import Login from './pages/Login';
 import AdminLogin from './pages/AdminLogin';
 import PatientPage from './pages/PatientPage';
 import PatientDashboard from './pages/PatientDashboard';
-import AdminDashboard from './pages/AdminDashboard';
+import DoctorPage from './pages/DoctorPage';
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -21,45 +21,33 @@ export default function App() {
     }
   });
 
-  const [showAdminLogin, setShowAdminLogin] = useState(false);
+  // Check if current URL is '/admin'
+  const isAdminRoute = window.location.pathname === '/admin';
 
   const handleLoginSuccess = (userData) => {
     setUser(userData);
-    setShowAdminLogin(false);
   };
 
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);
-    setShowAdminLogin(false);
+    window.location.pathname = '/'; // Reset path on logout
   };
 
   // 1. Unauthenticated Views
-  // 1. Unauthenticated Views
   if (!user) {
-    if (showAdminLogin) {
+    // Admin login ONLY if accessed directly via http://localhost:5173/admin
+    if (isAdminRoute) {
       return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-between">
           <AdminLogin onLoginSuccess={handleLoginSuccess} />
-          <div className="text-center bg-gray-50 pb-8">
-            <button
-              onClick={() => setShowAdminLogin(false)}
-              className="text-gray-500 hover:text-blue-600 text-xs font-medium underline cursor-pointer"
-            >
-              ← Back to Doctor / Patient Login
-            </button>
-          </div>
         </div>
       );
     }
 
-    return (
-      <Login
-        onLoginSuccess={handleLoginSuccess}
-        onGoToAdmin={() => setShowAdminLogin(true)}
-      />
-    );
+    // Standard Login for Doctors & Patients (No Admin link!)
+    return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
   // 2. Authenticated Views
@@ -68,7 +56,7 @@ export default function App() {
       <Header user={user} onLogout={handleLogout} />
 
       <main className="flex-grow">
-        {user.role === 'Admin' && <AdminDashboard />}
+        {user.role === 'Admin' && <DoctorPage user={user} />}
         {user.role === 'Doctor' && <PatientPage />}
         {user.role === 'Patient' && <PatientDashboard user={user} />}
       </main>
