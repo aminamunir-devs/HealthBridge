@@ -13,11 +13,11 @@ const appointmentSchema = new mongoose.Schema(
       required: true,
     },
     date: {
-      type: String, // Format: YYYY-MM-DD
+      type: String, 
       required: true,
     },
     timeSlot: {
-      type: String, // e.g., "10:00 AM - 10:30 AM"
+      type: String, 
       required: true,
     },
     reason: {
@@ -33,7 +33,6 @@ const appointmentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Prevent double-booking: Compound index ensuring doctor + date + timeSlot is unique for active bookings
 appointmentSchema.index(
   { doctor: 1, date: 1, timeSlot: 1 },
   {

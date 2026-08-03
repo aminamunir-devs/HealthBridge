@@ -4,20 +4,30 @@ export default function PatientFormModal({ show, onClose, formData, setFormData,
   const [doctors, setDoctors] = useState([]);
 
   // Fetch doctors list when modal opens
-useEffect(() => {
-  if (!show) return;
+  useEffect(() => {
+    if (!show) return;
 
-  const fetchDoctors = async () => {
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch("/api/auth/doctors", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const result = await res.json();
+    const fetchDoctors = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch("/api/auth/doctors", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await res.json();
 
-      if (result.success && result.data.length > 0) {
-        setDoctors(result.data);
-      } else {
+        if (result.success && result.data.length > 0) {
+          setDoctors(result.data);
+        } else {
+          const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+          if (currentUser._id) {
+            setDoctors([
+              { _id: currentUser._id, name: currentUser.name || currentUser.email },
+            ]);
+            setFormData((prev) => ({ ...prev, assignedDoctor: currentUser._id }));
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load doctors:", err);
         const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
         if (currentUser._id) {
           setDoctors([
@@ -26,31 +36,23 @@ useEffect(() => {
           setFormData((prev) => ({ ...prev, assignedDoctor: currentUser._id }));
         }
       }
-    } catch (err) {
-      console.error("Failed to load doctors:", err);
-      const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
-      if (currentUser._id) {
-        setDoctors([
-          { _id: currentUser._id, name: currentUser.name || currentUser.email },
-        ]);
-        setFormData((prev) => ({ ...prev, assignedDoctor: currentUser._id }));
-      }
-    }
-  };
+    };
 
-  fetchDoctors();
-}, [show, setFormData]); // Added setFormData to dependencies
+    fetchDoctors();
+  }, [show, setFormData]);
 
   if (!show) return null;
 
+  const isEdit = Boolean(formData._id);
+
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-gray-100">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-gray-100 max-h-[90vh] overflow-y-auto">
         
         {/* Header */}
         <div className="flex justify-between items-center px-6 py-4 border-b border-gray-100">
           <h3 className="text-lg font-bold text-gray-900">
-            {formData._id ? 'Edit Patient' : 'Add New Patient'}
+            {isEdit ? 'Edit Patient' : 'Register New Patient'}
           </h3>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 font-bold text-xl cursor-pointer">
             &times;
@@ -65,10 +67,39 @@ useEffect(() => {
               type="text"
               required
               placeholder="e.g. John Doe"
-              value={formData.name}
+              value={formData.name || ''}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
             />
+          </div>
+
+          {/* Email & Password inputs for patient credentials */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Email Address *</label>
+              <input
+                type="email"
+                required
+                placeholder="patient@example.com"
+                value={formData.email || ''}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+
+            {!isEdit && (
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Password *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Min 8 characters"
+                  value={formData.password || ''}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -78,7 +109,7 @@ useEffect(() => {
                 type="number"
                 required
                 placeholder="30"
-                value={formData.age}
+                value={formData.age || ''}
                 onChange={(e) => setFormData({ ...formData, age: e.target.value })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
               />
@@ -87,7 +118,7 @@ useEffect(() => {
             <div>
               <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Gender *</label>
               <select
-                value={formData.gender}
+                value={formData.gender || 'Male'}
                 onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
               >
@@ -104,7 +135,7 @@ useEffect(() => {
               type="text"
               required
               placeholder="+1 555-0192"
-              value={formData.contact}
+              value={formData.contact || ''}
               onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
             />
@@ -115,18 +146,18 @@ useEffect(() => {
             <textarea
               rows="2"
               placeholder="Allergies, chronic conditions..."
-              value={formData.medicalHistory}
+              value={formData.medicalHistory || ''}
               onChange={(e) => setFormData({ ...formData, medicalHistory: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
 
-          {/* 🌟 REPLACED TEXT INPUT WITH CLEAN DOCTOR DROPDOWN SELECT */}
+          {/* Doctor Selection */}
           <div>
             <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Assigned Doctor *</label>
             <select
               required
-              value={formData.assignedDoctor}
+              value={formData.assignedDoctor || ''}
               onChange={(e) => setFormData({ ...formData, assignedDoctor: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
             >
@@ -139,7 +170,7 @@ useEffect(() => {
             </select>
           </div>
 
-          {/* Buttons */}
+          {/* Action Buttons */}
           <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
             <button
               type="button"
@@ -152,7 +183,7 @@ useEffect(() => {
               type="submit"
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition cursor-pointer shadow-xs"
             >
-              Save Patient
+              {isEdit ? 'Save Changes' : 'Register Patient'}
             </button>
           </div>
         </form>

@@ -1,12 +1,18 @@
 import { useState, useEffect, useCallback } from 'react';
 import BookAppointmentModal from '../components/BookAppointmentModal';
+import AddMedicalRecordModal from '../components/AddMedicalRecordModal';
+import MedicalRecordsModal from '../components/MedicalRecordsModal';
 
 export default function AppointmentsPage({ user }) {
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isBookModalOpen, setIsBookModalOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState('');
+
+  // Medical Record Modal States
+  const [selectedAppointmentForRecord, setSelectedAppointmentForRecord] = useState(null);
+  const [selectedPatientForHistory, setSelectedPatientForHistory] = useState(null);
 
   const fetchAppointments = useCallback(async (isMounted = true) => {
     try {
@@ -96,12 +102,12 @@ export default function AppointmentsPage({ user }) {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Appointment Management</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Book, manage, and track patient schedules
+            Book, manage, and attach medical records to patient visits
           </p>
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => setIsBookModalOpen(true)}
           className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
         >
           + Book Appointment
@@ -151,7 +157,18 @@ export default function AppointmentsPage({ user }) {
                 {filteredAppointments.map((app) => (
                   <tr key={app._id} className="hover:bg-gray-50/50">
                     <td className="p-4 font-semibold text-gray-900">
-                      {app.patient?.name || 'N/A'}
+                      <div>{app.patient?.name || 'N/A'}</div>
+                      <button
+                        onClick={() =>
+                          setSelectedPatientForHistory({
+                            id: app.patient?._id || app.patient,
+                            name: app.patient?.name,
+                          })
+                        }
+                        className="text-xs text-blue-600 hover:underline mt-0.5 block"
+                      >
+                        View History
+                      </button>
                     </td>
                     <td className="p-4 text-gray-700">
                       {app.doctor?.name || 'N/A'}
@@ -182,21 +199,25 @@ export default function AppointmentsPage({ user }) {
                           Approve
                         </button>
                       )}
+
+                      {/* Doctor / Admin option to add visit medical record */}
+                      {(user?.role === 'Doctor' || user?.role === 'Admin') &&
+                        app.status !== 'cancelled' && (
+                          <button
+                            onClick={() => setSelectedAppointmentForRecord(app)}
+                            className="px-2.5 py-1 text-xs font-medium bg-purple-50 text-purple-700 border border-purple-200 rounded hover:bg-purple-100"
+                          >
+                            + Record
+                          </button>
+                        )}
+
                       {app.status !== 'completed' && app.status !== 'cancelled' && (
-                        <>
-                          <button
-                            onClick={() => handleStatusChange(app._id, 'completed')}
-                            className="px-2.5 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100"
-                          >
-                            Complete
-                          </button>
-                          <button
-                            onClick={() => handleStatusChange(app._id, 'cancelled')}
-                            className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 rounded hover:bg-red-100"
-                          >
-                            Cancel
-                          </button>
-                        </>
+                        <button
+                          onClick={() => handleStatusChange(app._id, 'cancelled')}
+                          className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 rounded hover:bg-red-100"
+                        >
+                          Cancel
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -207,10 +228,27 @@ export default function AppointmentsPage({ user }) {
         </div>
       )}
 
+      {/* Book Appointment Modal */}
       <BookAppointmentModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        isOpen={isBookModalOpen}
+        onClose={() => setIsBookModalOpen(false)}
         onAppointmentBooked={fetchAppointments}
+      />
+
+      {/* Add Medical Record Modal */}
+      <AddMedicalRecordModal
+        isOpen={Boolean(selectedAppointmentForRecord)}
+        onClose={() => setSelectedAppointmentForRecord(null)}
+        appointment={selectedAppointmentForRecord}
+        onRecordAdded={fetchAppointments}
+      />
+
+      {/* Patient Medical History Modal */}
+      <MedicalRecordsModal
+        isOpen={Boolean(selectedPatientForHistory)}
+        onClose={() => setSelectedPatientForHistory(null)}
+        patientId={selectedPatientForHistory?.id}
+        patientName={selectedPatientForHistory?.name}
       />
     </div>
   );
