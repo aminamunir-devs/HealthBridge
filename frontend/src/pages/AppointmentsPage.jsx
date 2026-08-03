@@ -8,7 +8,7 @@ export default function AppointmentsPage({ user }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState('');
 
-  const fetchAppointments = useCallback(async (isMounted = true) => {
+  const fetchAppointments = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const response = await fetch('/api/appointments', {
@@ -18,27 +18,29 @@ export default function AppointmentsPage({ user }) {
       if (!response.ok) throw new Error('Failed to fetch appointments');
 
       const data = await response.json();
-      if (isMounted) {
-        setAppointments(data);
-        setError('');
-      }
+      setAppointments(data.data || []);
+      setError('');
     } catch (err) {
-      if (isMounted) {
-        console.error(err);
-        setError('Failed to load appointments.');
-      }
+      console.error(err);
+      setError('Failed to load appointments.');
     } finally {
-      if (isMounted) setLoading(false);
+      setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchAppointments(isMounted);
+useEffect(() => {
+    let ignore = false;
+
+    const loadAppointments = async () => {
+      await fetchAppointments();
+    };
+
+    if (!ignore) {
+      loadAppointments();
+    }
 
     return () => {
-      isMounted = false;
+      ignore = true;
     };
   }, [fetchAppointments]);
 
@@ -89,6 +91,8 @@ export default function AppointmentsPage({ user }) {
       </div>
     );
   }
+
+  const canManageStatus = user?.role === 'Admin' || user?.role === 'Doctor';
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6">
@@ -144,7 +148,7 @@ export default function AppointmentsPage({ user }) {
                   <th className="p-4">Date & Slot</th>
                   <th className="p-4">Reason</th>
                   <th className="p-4">Status</th>
-                  <th className="p-4 text-right">Actions</th>
+                  {canManageStatus && <th className="p-4 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-sm">
@@ -170,35 +174,37 @@ export default function AppointmentsPage({ user }) {
                           app.status
                         )}`}
                       >
-                        {app.status.toUpperCase()}
+                        {app.status ? app.status.toUpperCase() : 'PENDING'}
                       </span>
                     </td>
-                    <td className="p-4 text-right space-x-2">
-                      {app.status === 'pending' && (
-                        <button
-                          onClick={() => handleStatusChange(app._id, 'confirmed')}
-                          className="px-2.5 py-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 rounded hover:bg-green-100"
-                        >
-                          Approve
-                        </button>
-                      )}
-                      {app.status !== 'completed' && app.status !== 'cancelled' && (
-                        <>
+                    {canManageStatus && (
+                      <td className="p-4 text-right space-x-2">
+                        {app.status === 'pending' && (
                           <button
-                            onClick={() => handleStatusChange(app._id, 'completed')}
-                            className="px-2.5 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100"
+                            onClick={() => handleStatusChange(app._id, 'confirmed')}
+                            className="px-2.5 py-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 rounded hover:bg-green-100"
                           >
-                            Complete
+                            Approve
                           </button>
-                          <button
-                            onClick={() => handleStatusChange(app._id, 'cancelled')}
-                            className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 rounded hover:bg-red-100"
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      )}
-                    </td>
+                        )}
+                        {app.status !== 'completed' && app.status !== 'cancelled' && (
+                          <>
+                            <button
+                              onClick={() => handleStatusChange(app._id, 'completed')}
+                              className="px-2.5 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100"
+                            >
+                              Complete
+                            </button>
+                            <button
+                              onClick={() => handleStatusChange(app._id, 'cancelled')}
+                              className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 rounded hover:bg-red-100"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

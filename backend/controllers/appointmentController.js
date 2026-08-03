@@ -1,22 +1,33 @@
-import Appointment from '../models/Appointment.js';
+import Appointment from "../models/Appointment.js";
+import Patient from "../models/Patient.js";
+import Doctor from "../models/Doctor.js";
 
-// @desc    Book a new appointment (Preventing double-booking)
-// @route   POST /api/appointments
+
 export const createAppointment = async (req, res) => {
   try {
     const { patientId, doctorId, date, timeSlot, reason } = req.body;
 
-    // Check for existing non-cancelled appointment at the same slot
+
+    const [patientExists, doctorExists] = await Promise.all([
+      Patient.findById(patientId),
+      Doctor.findById(doctorId),
+    ]);
+
+    if (!patientExists || !doctorExists) {
+      return res.status(404).json({ message: "Invalid Patient or Doctor ID provided" });
+    }
+
+
     const existing = await Appointment.findOne({
       doctor: doctorId,
       date,
       timeSlot,
-      status: { $ne: 'cancelled' },
+      status: { $ne: "cancelled" },
     });
 
     if (existing) {
       return res.status(400).json({
-        message: 'This time slot is already booked for the selected doctor.',
+        message: "This time slot is already booked for the selected doctor.",
       });
     }
 
@@ -26,55 +37,57 @@ export const createAppointment = async (req, res) => {
       date,
       timeSlot,
       reason,
-      status: 'pending',
+      status: "pending",
     });
 
     const populatedAppointment = await Appointment.findById(appointment._id)
-      .populate('patient', 'name email contact')
-      .populate('doctor', 'name specialization department');
+      .populate("patient", "name email contact")
+      .populate("doctor", "name specialization department");
 
-    res.status(201).json(populatedAppointment);
+    return res.status(201).json({ success: true, data: populatedAppointment });
   } catch (error) {
     if (error.code === 11000) {
       return res.status(400).json({
-        message: 'This time slot is already booked for the selected doctor.',
+        message: "This time slot is already booked for the selected doctor.",
       });
     }
-    res.status(500).json({ message: error.message || 'Error booking appointment' });
+    return res.status(500).json({ message: error.message || "Error booking appointment" });
   }
 };
 
-// @desc    Get all appointments (Filterable by doctor, patient, or status)
-// @route   GET /api/appointments
+
 export const getAppointments = async (req, res) => {
   try {
-    const { doctorId, patientId, status } = req.query;
     let query = {};
 
-    if (doctorId) query.doctor = doctorId;
-    if (patientId) query.patient = patientId;
-    if (status) query.status = status;
+
+    if (req.user.role === "Patient") {
+      const patientDoc = await Patient.findOne({ user: req.user._id });
+      query = { patient: patientDoc ? patientDoc._id : null };
+    } else if (req.user.role === "Doctor") {
+      const doctorDoc = await Doctor.findOne({ user: req.user._id });
+      query = { doctor: doctorDoc ? doctorDoc._id : null };
+    }
 
     const appointments = await Appointment.find(query)
-      .populate('patient', 'name email contact')
-      .populate('doctor', 'name specialization department')
+      .populate("patient", "name email contact")
+      .populate("doctor", "name specialization department")
       .sort({ date: 1, timeSlot: 1 });
 
-    res.json(appointments);
+    return res.status(200).json({ success: true, data: appointments });
   } catch (error) {
-    res.status(500).json({ message: 'Error fetching appointments' });
+    return res.status(500).json({ message: `Server error: ${error.message}` });
   }
 };
 
-// @desc    Update appointment status (approve, reschedule, cancel, complete)
-// @route   PUT /api/appointments/:id/status
+
 export const updateAppointmentStatus = async (req, res) => {
   try {
     const { status, date, timeSlot } = req.body;
 
     const appointment = await Appointment.findById(req.params.id);
     if (!appointment) {
-      return res.status(404).json({ message: 'Appointment not found' });
+      return res.status(404).json({ message: "Appointment not found" });
     }
 
     if (status) appointment.status = status;
@@ -84,11 +97,11 @@ export const updateAppointmentStatus = async (req, res) => {
     await appointment.save();
 
     const updated = await Appointment.findById(appointment._id)
-      .populate('patient', 'name email contact')
-      .populate('doctor', 'name specialization department');
+      .populate("patient", "name email contact")
+      .populate("doctor", "name specialization department");
 
-    res.json(updated);
+    return res.status(200).json({ success: true, data: updated });
   } catch (error) {
-    res.status(400).json({ message: error.message || 'Failed to update appointment' });
+    return res.status(400).json({ message: error.message || "Failed to update appointment" });
   }
 };
