@@ -1,67 +1,62 @@
-
-export default function Header({ user, onLogout }) {
-  const handleLogout = () => {
-    if (onLogout) {
-      onLogout();
-    } else {
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-      window.location.reload();
-    }
-  };
-
+export default function Header({ user, onLogout, activeTab, setActiveTab }) {
   return (
-    <header className="bg-white border-b border-gray-200 sticky top-0 z-40">
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-lg shadow-sm">
-            H+
-          </div>
-
-          <div>
-            <span className="text-lg font-bold text-gray-900 tracking-tight">
-              HealthBridge
-            </span>
-
-            <span className="hidden sm:inline-block text-xs bg-blue-50 text-blue-700 font-semibold px-2 py-0.5 rounded-full ml-2">
-              EHR Portal
-            </span>
-          </div>
-        </div>
-
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-gray-600">
-          <a href="#" className="hover:text-blue-600 transition">
-            Dashboard
-          </a>
-
-          <a
-            href="#"
-            className="text-blue-600 font-semibold border-b-2 border-blue-600 pb-0.5"
-          >
-            Patients
-          </a>
-
-          <a href="#" className="hover:text-blue-600 transition">
-            Appointments
-          </a>
-        </nav>
-
-        <div className="flex items-center gap-4">
-          <div className="text-right hidden sm:block">
-            <p className="text-sm font-semibold text-gray-800 leading-none">
-              {user?.name || "User"}
-            </p>
-
-            <p className="text-xs text-gray-400 mt-1">{user?.role || "Staff"}</p>
-          </div>
-
+    <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shadow-sm">
+      <div className="flex items-center gap-6">
+        <h1 className="text-xl font-bold text-blue-600">HealthBridge</h1>
+        
+        <nav className="flex gap-4 text-sm font-medium">
           <button
-            onClick={handleLogout}
-            className="text-xs font-semibold text-gray-600 hover:text-red-600 bg-gray-100 hover:bg-red-50 px-3 py-1.5 rounded-md transition cursor-pointer"
+            onClick={() => setActiveTab('dashboard')}
+            className={`px-3 py-1.5 rounded-lg transition-colors ${
+              activeTab === 'dashboard' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:text-gray-900'
+            }`}
           >
-            Logout
+            Dashboard
           </button>
-        </div>
+          
+          <button
+            onClick={() => setActiveTab('appointments')}
+            className={`px-3 py-1.5 rounded-lg transition-colors ${
+              activeTab === 'appointments' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            Appointments
+          </button>
+
+          {(user?.role === 'Admin' || user?.role === 'Doctor') && (
+            <button
+              onClick={() => setActiveTab('patients')}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                activeTab === 'patients' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Patients
+            </button>
+          )}
+
+          {user?.role === 'Admin' && (
+            <button
+              onClick={() => setActiveTab('doctors')}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                activeTab === 'doctors' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Doctors
+            </button>
+          )}
+        </nav>
+      </div>
+
+      <div className="flex items-center gap-4">
+        <span className="text-sm font-semibold text-gray-700">
+          {user?.name || user?.email} ({user?.role})
+        </span>
+        <button
+          onClick={onLogout}
+          className="px-3 py-1.5 text-sm bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
+        >
+          Logout
+        </button>
       </div>
     </header>
   );
