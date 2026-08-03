@@ -3,7 +3,7 @@ import PatientList from "../components/PatientList";
 import PatientFormModal from "../components/PatientFormModal";
 import DeleteModal from "../components/DeleteModal";
 
-export default function PatientPage() {
+export default function PatientPage({ user }) {
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState("");
 
@@ -13,6 +13,8 @@ export default function PatientPage() {
   const initialFormState = {
     _id: "",
     name: "",
+    email: "", 
+    password: "",
     age: "",
     gender: "Male",
     contact: "",
@@ -22,7 +24,6 @@ export default function PatientPage() {
 
   const [formData, setFormData] = useState(initialFormState);
 
-  // Define fetch inside useEffect directly to satisfy strict ESLint rules
   useEffect(() => {
     let isMounted = true;
 
@@ -45,6 +46,8 @@ export default function PatientPage() {
 
         if (isMounted && result.success) {
           setPatients(result.data);
+        } else if (isMounted && Array.isArray(result)) {
+          setPatients(result);
         }
       } catch (err) {
         console.error("Failed to load patients:", err);
@@ -58,7 +61,6 @@ export default function PatientPage() {
     };
   }, [search]);
 
-  // Helper function to trigger refresh after Add/Edit/Delete
   const refreshPatients = async () => {
     try {
       const token = localStorage.getItem("token");
@@ -78,6 +80,8 @@ export default function PatientPage() {
 
       if (result.success) {
         setPatients(result.data);
+      } else if (Array.isArray(result)) {
+        setPatients(result);
       }
     } catch (err) {
       console.error("Failed to load patients:", err);
@@ -93,13 +97,15 @@ export default function PatientPage() {
     setFormData({
       _id: patient._id,
       name: patient.name,
-      age: patient.age,
-      gender: patient.gender,
-      contact: patient.contact,
+      email: patient.email || "",
+      password: "",
+      age: patient.age || "",
+      gender: patient.gender || "Male",
+      contact: patient.contact || "",
       medicalHistory: patient.medicalHistory || "",
       assignedDoctor:
         typeof patient.assignedDoctor === "object"
-          ? patient.assignedDoctor._id
+          ? patient.assignedDoctor?._id
           : patient.assignedDoctor || "",
     });
 
@@ -112,13 +118,13 @@ export default function PatientPage() {
     const token = localStorage.getItem("token");
     const isEdit = Boolean(formData._id);
 
-    const url = isEdit
-      ? `/api/patients/${formData._id}`
-      : "/api/patients";
-
+    const url = isEdit ? `/api/patients/${formData._id}` : "/api/auth/register";
     const method = isEdit ? "PUT" : "POST";
 
-    const payload = { ...formData };
+    const payload = isEdit
+      ? { ...formData }
+      : { ...formData, role: "Patient" };
+
     if (!isEdit) {
       delete payload._id;
     }
@@ -135,7 +141,7 @@ export default function PatientPage() {
 
       const result = await res.json();
 
-      if (result.success) {
+      if (res.ok || result.success) {
         setShowFormModal(false);
         refreshPatients();
       } else {
@@ -161,7 +167,7 @@ export default function PatientPage() {
 
       const result = await res.json();
 
-      if (result.success) {
+      if (res.ok || result.success) {
         setDeleteId(null);
         refreshPatients();
       } else {
@@ -172,6 +178,9 @@ export default function PatientPage() {
     }
   };
 
+  // Gate patient registration action to Admins only
+  const canAddPatient = user?.role === "Admin";
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 sm:p-8">
       <div className="max-w-6xl mx-auto">
@@ -181,7 +190,8 @@ export default function PatientPage() {
           setSearch={setSearch}
           onEdit={handleOpenEdit}
           onDelete={(id) => setDeleteId(id)}
-          onAddNew={handleOpenAdd}
+          onAddNew={canAddPatient ? handleOpenAdd : null}
+          user={user}
         />
 
         <PatientFormModal

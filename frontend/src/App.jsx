@@ -1,4 +1,4 @@
-import { useState, } from 'react';
+import { useState } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import Login from './pages/Login';
@@ -6,6 +6,7 @@ import AdminLogin from './pages/AdminLogin';
 import PatientPage from './pages/PatientPage';
 import PatientDashboard from './pages/PatientDashboard';
 import DoctorPage from './pages/DoctorPage';
+import AppointmentsPage from './pages/AppointmentsPage';
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -20,6 +21,9 @@ export default function App() {
       return null;
     }
   });
+
+  // State to handle tab/page navigation
+  const [activeTab, setActiveTab] = useState('dashboard');
 
   // Check if current URL is '/admin'
   const isAdminRoute = window.location.pathname === '/admin';
@@ -50,16 +54,37 @@ export default function App() {
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
+  // Helper to render active view based on tab and user role
+  const renderContent = () => {
+    if (activeTab === 'appointments') {
+      return <AppointmentsPage user={user} />;
+    }
+
+    if (activeTab === 'patients') {
+      return <PatientPage user={user} />;
+    }
+
+    if (activeTab === 'doctors') {
+      return <DoctorPage user={user} />;
+    }
+
+    // Default views by role
+    if (user.role === 'Admin') return <DoctorPage user={user} />;
+    if (user.role === 'Doctor') return <PatientPage user={user} />;
+    return <PatientDashboard user={user} />;
+  };
+
   // 2. Authenticated Views
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 text-gray-800">
-      <Header user={user} onLogout={handleLogout} />
+      <Header
+        user={user}
+        onLogout={handleLogout}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+      />
 
-      <main className="flex-grow">
-        {user.role === 'Admin' && <DoctorPage user={user} />}
-        {user.role === 'Doctor' && <PatientPage />}
-        {user.role === 'Patient' && <PatientDashboard user={user} />}
-      </main>
+      <main className="flex-grow">{renderContent()}</main>
 
       <Footer />
     </div>
