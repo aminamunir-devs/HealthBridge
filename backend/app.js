@@ -1,29 +1,34 @@
-import express from "express";
 import dotenv from "dotenv";
+dotenv.config(); // 👈 Must run before importing db.js so process.env is ready!
+
+import express from "express";
 import connectDB from "./config/db.js";
 import routes from "./routes/authRoutes.js";
 import patientRoutes from "./routes/patientRoutes.js";
-import doctorRoutes from "./routes/doctorRoutes.js"
-import appointmentRoutes from './routes/appointmentRoutes.js';
-import medicalRecordRoutes from './routes/medicalRecordRoutes.js';
+import doctorRoutes from "./routes/doctorRoutes.js";
+import appointmentRoutes from "./routes/appointmentRoutes.js";
+import medicalRecordRoutes from "./routes/medicalRecordRoutes.js";
+import invoiceRoutes from "./routes/invoiceRoutes.js";
 
-
-dotenv.config();
+// Connect Database
 connectDB();
-const app=express();
+
+const app = express();
 app.use(express.json());
 
-app.use("/api/auth",routes)
-app.use("/api/patients",patientRoutes)
-app.use('/api/doctors', doctorRoutes);
-app.use('/api/appointments', appointmentRoutes);
-app.use('/api/medical-records', medicalRecordRoutes);
+// Routes
+app.use("/api/auth", routes);
+app.use("/api/patients", patientRoutes);
+app.use("/api/doctors", doctorRoutes);
+app.use("/api/appointments", appointmentRoutes);
+app.use("/api/medical-records", medicalRecordRoutes);
+app.use("/api/invoices", invoiceRoutes); // 👈 Fixed path with leading slash
 
-app.get("/",(req,res)=>{
-    res.send("Backend Working");
+app.get("/", (req, res) => {
+  res.send("Backend Working");
 });
 
-const PORT=process.env.PORT;
-app.listen(PORT,()=>{
-    console.log(`server running on port ${PORT}`);
-})
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});

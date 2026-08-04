@@ -1,4 +1,8 @@
 export default function Header({ user, onLogout, activeTab, setActiveTab }) {
+  // Normalize role check (case-insensitive fallback)
+  const role = user?.role?.toLowerCase();
+  const isPatient = role === "patient";
+
   return (
     <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shadow-sm">
       <div className="flex items-center gap-6">
@@ -23,7 +27,7 @@ export default function Header({ user, onLogout, activeTab, setActiveTab }) {
             Appointments
           </button>
 
-          {(user?.role === 'Admin' || user?.role === 'Doctor') && (
+          {(role === 'admin' || role === 'doctor') && (
             <button
               onClick={() => setActiveTab('patients')}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
@@ -34,7 +38,7 @@ export default function Header({ user, onLogout, activeTab, setActiveTab }) {
             </button>
           )}
 
-          {user?.role === 'Admin' && (
+          {role === 'admin' && (
             <button
               onClick={() => setActiveTab('doctors')}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
@@ -44,6 +48,16 @@ export default function Header({ user, onLogout, activeTab, setActiveTab }) {
               Doctors
             </button>
           )}
+
+          {/* Dynamic Billing Tab Label */}
+          <button
+            onClick={() => setActiveTab('billing')}
+            className={`px-3 py-1.5 rounded-lg transition-colors ${
+              activeTab === 'billing' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            {isPatient ? 'My Invoices' : 'Billing'}
+          </button>
         </nav>
       </div>
 

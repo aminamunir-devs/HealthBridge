@@ -15,10 +15,12 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
           });
           if (res.ok) {
             const data = await res.json();
-            setRecords(data);
+            // Handle both { success: true, data: [...] } AND direct array [...]
+            const recordList = Array.isArray(data) ? data : (data.data || []);
+            setRecords(recordList);
           }
         } catch (err) {
-          console.error(err);
+          console.error('Error fetching medical records:', err);
         } finally {
           setLoading(false);
         }
@@ -52,7 +54,7 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
               <div key={rec._id} className="border border-gray-200 rounded-lg p-4 bg-gray-50 space-y-2">
                 <div className="flex justify-between items-center border-b pb-2 text-xs text-gray-500">
                   <span><strong>Doctor:</strong> {rec.doctor?.name || 'N/A'}</span>
-                  <span><strong>Date:</strong> {new Date(rec.recordDate).toLocaleDateString()}</span>
+                  <span><strong>Date:</strong> {rec.createdAt ? new Date(rec.createdAt).toLocaleDateString() : 'N/A'}</span>
                 </div>
                 <div>
                   <span className="text-xs font-bold text-gray-700 uppercase">Diagnosis:</span>
@@ -64,16 +66,16 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
                     <ul className="list-disc list-inside text-xs text-gray-700 mt-1 space-y-0.5">
                       {rec.prescribedMedicines.map((med, i) => (
                         <li key={i}>
-                          <strong>{med.name}</strong> - {med.dosage} ({med.duration})
+                          <strong>{med.name || med.medicineName || med}</strong> {med.dosage ? `- ${med.dosage}` : ''} {med.duration ? `(${med.duration})` : ''}
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
-                {rec.notes && (
+                {(rec.clinicalNotes || rec.notes) && (
                   <div>
                     <span className="text-xs font-bold text-gray-700 uppercase">Notes:</span>
-                    <p className="text-xs text-gray-600 italic">{rec.notes}</p>
+                    <p className="text-xs text-gray-600 italic">{rec.clinicalNotes || rec.notes}</p>
                   </div>
                 )}
               </div>
