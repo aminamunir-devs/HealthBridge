@@ -15,7 +15,6 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
           });
           if (res.ok) {
             const data = await res.json();
-            // Handle both { success: true, data: [...] } AND direct array [...]
             const recordList = Array.isArray(data) ? data : (data.data || []);
             setRecords(recordList);
           }
@@ -64,11 +63,18 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
                   <div>
                     <span className="text-xs font-bold text-gray-700 uppercase">Prescriptions:</span>
                     <ul className="list-disc list-inside text-xs text-gray-700 mt-1 space-y-0.5">
-                      {rec.prescribedMedicines.map((med, i) => (
-                        <li key={i}>
-                          <strong>{med.name || med.medicineName || med}</strong> {med.dosage ? `- ${med.dosage}` : ''} {med.duration ? `(${med.duration})` : ''}
-                        </li>
-                      ))}
+                      {rec.prescribedMedicines.map((med, i) => {
+                        const isObj = typeof med === 'object' && med !== null;
+                        const medName = isObj ? (med.name || med.medicineName || 'Medicine') : String(med);
+                        const dosage = isObj && med.dosage ? `- ${med.dosage}` : '';
+                        const duration = isObj && med.duration ? `(${med.duration})` : '';
+
+                        return (
+                          <li key={i}>
+                            <strong>{medName}</strong> {dosage} {duration}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}

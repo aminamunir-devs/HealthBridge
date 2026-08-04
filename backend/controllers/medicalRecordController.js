@@ -13,44 +13,26 @@ export const createMedicalRecord = async (req, res) => {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    // 1. Get logged-in user ID safely (handles both req.user.id AND req.user._id)
     const userId = (req.user?.id || req.user?._id)?.toString();
+    const userRole = (req.user?.role || '').toLowerCase();
 
-    // 2. Look up Doctor profile for logged-in user
+    // Look up Doctor profile purely by linked User ID
     let doctorDoc = null;
     if (userId) {
-      doctorDoc = await Doctor.findOne({
-        $or: [
-          { user: userId },
-          { _id: userId }
-        ]
-      });
-
-      // Fallback lookup by email if schema wasn't populated earlier
-      if (!doctorDoc && req.user?.role === 'Doctor' && req.user?.email) {
-        doctorDoc = await Doctor.findOne({ email: req.user.email });
-        if (doctorDoc) {
-          doctorDoc.user = userId;
-          await doctorDoc.save();
-        }
-      }
+      doctorDoc = await Doctor.findOne({ user: userId });
     }
 
-    // 3. Extract IDs securely
+    // Extract IDs securely
     const doctorDocId = doctorDoc?._id?.toString() ?? '';
     const apptDocId = appointment.doctor?._id ? appointment.doctor._id.toString() : (appointment.doctor?.toString() ?? '');
     const apptDocUserId = appointment.doctor?.user ? appointment.doctor.user.toString() : '';
-    const apptDocName = appointment.doctor?.name ? appointment.doctor.name.toLowerCase() : String(appointment.doctor || '').toLowerCase();
-    const currentUserName = req.user?.name ? req.user.name.toLowerCase() : '';
 
-    // 4. SECURE AUTHORIZATION CHECK
-    const isAdmin = req.user?.role === 'Admin';
+    // SECURE AUTHORIZATION CHECK
+    const isAdmin = userRole === 'admin' || userRole === 'administrator';
     const isDoctorByDocId = doctorDocId && doctorDocId === apptDocId;
     const isDoctorByUserId = apptDocUserId && apptDocUserId === userId;
-    const isDoctorByDirectUserMatch = apptDocId && apptDocId === userId;
-    const isDoctorByNameMatch = currentUserName && apptDocName && apptDocName.includes(currentUserName);
 
-    const isAssignedDoctor = isDoctorByDocId || isDoctorByUserId || isDoctorByDirectUserMatch || isDoctorByNameMatch;
+    const isAssignedDoctor = isDoctorByDocId || isDoctorByUserId;
 
     if (!isAdmin && !isAssignedDoctor) {
       return res.status(403).json({
@@ -58,7 +40,7 @@ export const createMedicalRecord = async (req, res) => {
       });
     }
 
-    // 5. Create Medical Record
+    // Create Medical Record
     const medicalRecord = await MedicalRecord.create({
       appointment: appointmentId,
       patient: appointment.patient?._id || appointment.patient,
@@ -68,11 +50,11 @@ export const createMedicalRecord = async (req, res) => {
       clinicalNotes,
     });
 
-    // 6. Update appointment status to COMPLETED
+    // Update appointment status to COMPLETED
     appointment.status = 'completed';
     await appointment.save();
 
-    // 7. Auto-generate invoice
+    // Auto-generate invoice
     await createInvoiceForAppointment(appointment._id, appointment.patient, appointment.doctor);
 
     return res.status(201).json({
@@ -87,30 +69,63 @@ export const createMedicalRecord = async (req, res) => {
 
 export const getMedicalRecords = async (req, res) => {
   try {
-    let query = {};
-    const userId = req.user?.id || req.user?._id;
+    const userId = (req.user?.id || req.user?._id)?.toString();
+    const userRole = (req.user?.role || '').toLowerCase();
 
-    // 1. If patientId is requested in URL params e.g. /api/medical-records?patientId=...
-    if (req.query.patientId) {
-      const patientDoc = await Patient.findOne({
-        $or: [{ _id: req.query.patientId }, { user: req.query.patientId }]
-      });
-      query = { patient: patientDoc ? patientDoc._id : req.query.patientId };
-    } 
-    // 2. Default query based on role
-    else if (req.user?.role === 'Patient') {
-      const patientDoc = await Patient.findOne({
-        $or: [{ user: userId }, { _id: userId }]
-      });
-      query = { patient: patientDoc ? patientDoc._id : null };
-    } else if (req.user?.role === 'Doctor') {
-      let doctorDoc = await Doctor.findOne({
-        $or: [{ user: userId }, { _id: userId }]
-      });
-      if (!doctorDoc && req.user?.email) {
-        doctorDoc = await Doctor.findOne({ email: req.user.email });
+    if (!userId) {
+      return res.status(401).json({ message: 'Unauthorized: Missing user context' });
+    }
+
+    let query = {};
+
+    // 1. ADMIN ACCESS
+    if (userRole === 'admin' || userRole === 'administrator') {
+      if (req.query.patientId) {
+        const patientDoc = await Patient.findOne({
+          $or: [{ _id: req.query.patientId }, { user: req.query.patientId }]
+        });
+        query = { patient: patientDoc ? patientDoc._id : req.query.patientId };
       }
-      query = { doctor: doctorDoc ? doctorDoc._id : null };
+    } 
+    // 2. PATIENT ACCESS (Strict IDOR Protection)
+    else if (userRole.includes('patient')) {
+      const patientDoc = await Patient.findOne({ user: userId });
+      if (!patientDoc) {
+        return res.status(404).json({ message: 'Patient profile not found' });
+      }
+
+      // If passing a patientId in query, prevent viewing another patient's data
+      if (req.query.patientId) {
+        const requestedId = req.query.patientId.toString();
+        const patientProfileId = patientDoc._id.toString();
+        const patientUserId = patientDoc.user?.toString();
+
+        if (requestedId !== patientProfileId && requestedId !== patientUserId) {
+          return res.status(403).json({ message: 'Forbidden: You cannot access medical records for another patient' });
+        }
+      }
+
+      query = { patient: patientDoc._id };
+    } 
+    // 3. DOCTOR ACCESS
+    else if (userRole.includes('doctor')) {
+      const doctorDoc = await Doctor.findOne({ user: userId });
+      if (!doctorDoc) {
+        return res.status(404).json({ message: 'Doctor profile not found' });
+      }
+
+      if (req.query.patientId) {
+        const patientDoc = await Patient.findOne({
+          $or: [{ _id: req.query.patientId }, { user: req.query.patientId }]
+        });
+        query = { patient: patientDoc ? patientDoc._id : req.query.patientId, doctor: doctorDoc._id };
+      } else {
+        query = { doctor: doctorDoc._id };
+      }
+    } 
+    // FAIL-CLOSED DEFAULT
+    else {
+      return res.status(403).json({ message: 'Access denied: Unrecognized role' });
     }
 
     const records = await MedicalRecord.find(query)

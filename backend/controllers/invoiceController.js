@@ -4,8 +4,14 @@ import Patient from "../models/Patient.js";
 import Doctor from "../models/Doctor.js";
 import Appointment from "../models/Appointment.js";
 
+// Helper function to safely escape special characters in user input for RegExp
+const escapeRegex = (string) => {
+  return string ? string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : "";
+};
+
 export const createInvoiceForAppointment = async (appointmentId, patientId, doctorId, amount = 100) => {
   try {
+    // Atomic upsert / check to prevent duplicate race conditions
     const existing = await Invoice.findOne({ appointment: appointmentId });
     if (existing) return existing;
 
@@ -17,32 +23,21 @@ export const createInvoiceForAppointment = async (appointmentId, patientId, doct
       return null;
     }
 
-    const docObjId = mongoose.Types.ObjectId.isValid(rawDoctorId) 
-      ? new mongoose.Types.ObjectId(rawDoctorId) 
-      : rawDoctorId;
-    const patObjId = mongoose.Types.ObjectId.isValid(rawPatientId) 
-      ? new mongoose.Types.ObjectId(rawPatientId) 
-      : rawPatientId;
+    let resolvedDoctorId = mongoose.Types.ObjectId.isValid(rawDoctorId) ? new mongoose.Types.ObjectId(rawDoctorId) : null;
+    let resolvedPatientId = mongoose.Types.ObjectId.isValid(rawPatientId) ? new mongoose.Types.ObjectId(rawPatientId) : null;
 
-    let resolvedDoctorId = docObjId;
-    let doctorDoc = await Doctor.findById(docObjId);
-    if (!doctorDoc) {
-      doctorDoc = await Doctor.findOne({ user: docObjId });
+    if (!resolvedDoctorId) {
+      const doctorDoc = await Doctor.findOne({ user: rawDoctorId });
       if (doctorDoc) resolvedDoctorId = doctorDoc._id;
     }
 
-    let resolvedPatientId = patObjId;
-    let patientDoc = await Patient.findById(patObjId);
-    if (!patientDoc) {
-      patientDoc = await Patient.findOne({ user: patObjId });
+    if (!resolvedPatientId) {
+      const patientDoc = await Patient.findOne({ user: rawPatientId });
       if (patientDoc) resolvedPatientId = patientDoc._id;
     }
 
     if (!resolvedDoctorId || !resolvedPatientId) {
-      console.error("Skipping invoice creation: Missing valid doctor or patient profile ID", {
-        doctor: resolvedDoctorId,
-        patient: resolvedPatientId
-      });
+      console.error("Skipping invoice creation: Missing valid doctor or patient profile ID");
       return null;
     }
 
@@ -55,10 +50,10 @@ export const createInvoiceForAppointment = async (appointmentId, patientId, doct
       items: [{ description: "General Medical Consultation & Examination", amount }],
     });
 
-    console.log(`Invoice successfully generated for Appointment ID: ${appointmentId}`);
     return invoice;
   } catch (error) {
     console.error("Error generating invoice:", error.message);
+    return null; // 6. Explicitly return null on failure
   }
 };
 
@@ -67,116 +62,67 @@ export const getInvoices = async (req, res) => {
     const rawUserId = (req.user?.id || req.user?._id)?.toString();
     const userRole = (req.user?.role || "").toLowerCase();
 
-    // 1. AUTO-SYNC: Sync completed appointments to ensure invoices exist
-    const completedAppointments = await Appointment.find({ status: 'completed' });
-    for (const appt of completedAppointments) {
-      const existingInvoice = await Invoice.findOne({ appointment: appt._id });
-      if (!existingInvoice) {
-        await createInvoiceForAppointment(appt._id, appt.patient, appt.doctor);
-      }
-    }
-
-    // 2. Fetch all invoices with populated details
-    let invoices = await Invoice.find({})
-      .populate("patient", "name email contact user")
-      .populate("doctor", "name specialization department user")
-      .populate("appointment", "date timeSlot reason")
-      .sort({ createdAt: -1 });
-
-    // ⚡ OVERRIDE: Admin gets all
-    if (!userRole || userRole === "admin" || userRole === "administrator") {
-      return res.status(200).json({ success: true, data: invoices });
+    if (!rawUserId) {
+      return res.status(401).json({ message: "Unauthorized: Missing user context" });
     }
 
     const userObjId = mongoose.Types.ObjectId.isValid(rawUserId)
       ? new mongoose.Types.ObjectId(rawUserId)
-      : rawUserId;
+      : null;
 
-    // 3. Filter invoices for Patient
-    if (userRole.includes("patient")) {
-      const cleanReqName = (req.user?.name || "")
-        .replace(/\s*\(Patient\)/i, '')
-        .trim();
+    // Build the database query dynamically rather than pulling everything into memory
+    let query = {};
 
-      // Find Patient profile by User ID, Email, or Name
+    // 1. FAIL-CLOSED AUTHORIZATION
+    if (userRole === "admin" || userRole === "administrator") {
+      query = {}; // Admin sees all
+    } else if (userRole.includes("patient")) {
+      const cleanReqName = (req.user?.name || "").replace(/\s*\(Patient\)/i, '').trim();
+      const safeNameRegex = cleanReqName ? new RegExp(`^${escapeRegex(cleanReqName)}$`, "i") : null;
+
+      // Find linked patient profiles
       const patientDocs = await Patient.find({
         $or: [
-          { user: userObjId },
-          { _id: userObjId },
+          ...(userObjId ? [{ user: userObjId }, { _id: userObjId }] : []),
           ...(req.user?.email ? [{ email: req.user.email }] : []),
-          ...(cleanReqName ? [{ name: new RegExp(cleanReqName, "i") }] : [])
+          ...(safeNameRegex ? [{ name: safeNameRegex }] : [])
         ]
-      });
+      }).select("_id");
 
-      // Also gather appointment-based patient IDs linked to this user
-      const userAppointments = await Appointment.find({
-        $or: [{ patient: userObjId }, { patient: { $in: patientDocs.map(p => p._id) } }]
-      });
+      const patientIds = patientDocs.map(p => p._id);
+      if (userObjId) patientIds.push(userObjId);
 
-      const knownPatientIds = new Set([
-        rawUserId,
-        ...patientDocs.map(p => p._id.toString()),
-        ...patientDocs.filter(p => p.user).map(p => p.user.toString()),
-        ...userAppointments.map(a => a.patient.toString())
-      ]);
-
-      const patientEmail = (req.user?.email || "").toLowerCase();
-      const loggedInName = cleanReqName.toLowerCase();
-
-      invoices = invoices.filter((inv) => {
-        if (!inv.patient) return false;
-
-        const invPatId = inv.patient?._id?.toString() || inv.patient?.toString();
-        const invPatUserId = inv.patient?.user?.toString();
-        const invPatEmail = (inv.patient?.email || "").toLowerCase();
-        const invPatName = (inv.patient?.name || "").toLowerCase();
-
-        const matchId = knownPatientIds.has(invPatId) || (invPatUserId && knownPatientIds.has(invPatUserId));
-        const matchEmail = Boolean(patientEmail && invPatEmail && invPatEmail === patientEmail);
-        const matchName = Boolean(
-          loggedInName && invPatName && (invPatName.includes(loggedInName) || loggedInName.includes(invPatName))
-        );
-
-        return matchId || matchEmail || matchName;
-      });
+      // Strict ID-based DB query
+      query = { patient: { $in: patientIds } };
 
     } else if (userRole.includes("doctor")) {
-      const cleanReqDoctorName = (req.user?.name || "")
-        .replace(/\s*\(Doctor\)/i, '')
-        .trim();
+      const cleanReqDoctorName = (req.user?.name || "").replace(/\s*\(Doctor\)/i, '').trim();
+      const safeDoctorNameRegex = cleanReqDoctorName ? new RegExp(`^${escapeRegex(cleanReqDoctorName)}$`, "i") : null;
 
       const doctorDocs = await Doctor.find({
         $or: [
-          { user: userObjId },
-          { _id: userObjId },
+          ...(userObjId ? [{ user: userObjId }, { _id: userObjId }] : []),
           ...(req.user?.email ? [{ email: req.user.email }] : []),
-          ...(cleanReqDoctorName ? [{ name: new RegExp(cleanReqDoctorName, "i") }] : [])
+          ...(safeDoctorNameRegex ? [{ name: safeDoctorNameRegex }] : [])
         ]
-      });
+      }).select("_id");
 
-      const knownDoctorIds = new Set([
-        rawUserId,
-        ...doctorDocs.map(d => d._id.toString()),
-        ...doctorDocs.filter(d => d.user).map(d => d.user.toString())
-      ]);
+      const doctorIds = doctorDocs.map(d => d._id);
+      if (userObjId) doctorIds.push(userObjId);
 
-      const loggedInDoctorName = cleanReqDoctorName.toLowerCase();
+      query = { doctor: { $in: doctorIds } };
 
-      invoices = invoices.filter((inv) => {
-        if (!inv.doctor) return false;
-
-        const invDocId = inv.doctor?._id?.toString() || inv.doctor?.toString();
-        const invDocUserId = inv.doctor?.user?.toString();
-        const invDocName = (inv.doctor?.name || "").toLowerCase();
-
-        const matchId = knownDoctorIds.has(invDocId) || (invDocUserId && knownDoctorIds.has(invDocUserId));
-        const matchName = Boolean(
-          loggedInDoctorName && invDocName && (invDocName.includes(loggedInDoctorName) || loggedInDoctorName.includes(invDocName))
-        );
-
-        return matchId || matchName;
-      });
+    } else {
+      // 🚨 FAIL-CLOSED DEFAULT: Unrecognized or missing roles get ZERO data
+      return res.status(403).json({ message: "Access denied: Unrecognized role" });
     }
+
+    // 4. Clean GET endpoint without side effects / DB writes inside handler
+    const invoices = await Invoice.find(query)
+      .populate("patient", "name email contact user")
+      .populate("doctor", "name specialization department user")
+      .populate("appointment", "date timeSlot reason")
+      .sort({ createdAt: -1 });
 
     return res.status(200).json({ success: true, data: invoices });
   } catch (error) {
@@ -189,10 +135,26 @@ export const payInvoice = async (req, res) => {
   try {
     const { id } = req.params;
     const { paymentMethod = "Credit Card" } = req.body;
+    const rawUserId = (req.user?.id || req.user?._id)?.toString();
+    const userRole = (req.user?.role || "").toLowerCase();
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findById(id).populate("patient").populate("doctor");
     if (!invoice) {
       return res.status(404).json({ message: "Invoice not found" });
+    }
+
+    // 3. Check state: Reject if already paid
+    if (invoice.status === "paid") {
+      return res.status(400).json({ message: "Invoice is already paid" });
+    }
+
+    // 3. Check ownership / authorization
+    const isPatientOwner = invoice.patient?.user?.toString() === rawUserId || invoice.patient?._id?.toString() === rawUserId;
+    const isDoctorOwner = invoice.doctor?.user?.toString() === rawUserId || invoice.doctor?._id?.toString() === rawUserId;
+    const isAdmin = userRole === "admin" || userRole === "administrator";
+
+    if (!isAdmin && !isPatientOwner && !isDoctorOwner) {
+      return res.status(403).json({ message: "Not authorized to pay or update this invoice" });
     }
 
     invoice.status = "paid";

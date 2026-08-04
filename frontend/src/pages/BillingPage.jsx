@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
+import PrintableInvoiceModal from "../components/PrintableInvoiceModal";
 
-const BillingPage = () => {
+const BillingPage = ({ user }) => {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -16,13 +17,16 @@ const BillingPage = () => {
   // Printable Invoice Modal State
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState(null);
 
-  const printRef = useRef();
-  const token = localStorage.getItem("token");
+  const getToken = () => localStorage.getItem("token");
 
-  // Fetch Invoices
-  const fetchInvoices = async () => {
+  const userRole = (user?.role || localStorage.getItem("role") || "").toLowerCase();
+  const isAdminOrDoctor = userRole === "admin" || userRole === "administrator" || userRole.includes("doctor");
+
+  // Reusable refetch function (e.g., after payments)
+  const fetchInvoices = useCallback(async (isRefresh = false) => {
     try {
-      setLoading(true);
+      if (isRefresh) setLoading(true);
+      const token = getToken();
       const response = await fetch("/api/invoices", {
         headers: {
           "Content-Type": "application/json",
@@ -38,16 +42,43 @@ const BillingPage = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchInvoices();
   }, []);
 
-  // Handle Confirm Payment
+  // Fetch on mount cleanly without triggering synchronous setState
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadInitialData = async () => {
+      try {
+        const token = getToken();
+        const response = await fetch("/api/invoices", {
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        const data = await response.json();
+        if (isMounted && data.success) {
+          setInvoices(data.data || []);
+        }
+      } catch (error) {
+        console.error("Error fetching invoices:", error);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   const handleConfirmPayment = async () => {
     if (!selectedInvoiceId) return;
     try {
+      const token = getToken();
       const response = await fetch(`/api/invoices/${selectedInvoiceId}/pay`, {
         method: "PUT",
         headers: {
@@ -58,10 +89,10 @@ const BillingPage = () => {
       });
 
       const data = await response.json();
-      if (data.success) {
+      if (response.ok && data.success) {
         setIsPayModalOpen(false);
         setSelectedInvoiceId(null);
-        fetchInvoices();
+        fetchInvoices(true);
       } else {
         alert(data.message || "Failed to mark invoice as paid");
       }
@@ -70,11 +101,6 @@ const BillingPage = () => {
     }
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  // Safe Filtered Invoices Logic
   const filteredInvoices = invoices.filter((inv) => {
     const patientName =
       typeof inv.patient === "object" && inv.patient?.name
@@ -99,7 +125,7 @@ const BillingPage = () => {
   const pendingInvoices = invoices.filter((i) => i.status !== "paid").length;
   const collectedRevenue = invoices
     .filter((i) => i.status === "paid")
-    .reduce((sum, i) => sum + (i.amount || 0), 0);
+    .reduce((sum, i) => sum + Number(i.amount || 0), 0);
 
   return (
     <div style={{ padding: "24px", maxWidth: "1200px", margin: "0 auto" }}>
@@ -107,7 +133,6 @@ const BillingPage = () => {
         <h2>Billing & Invoices</h2>
       </div>
 
-      {/* Metrics Header */}
       <div className="no-print" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "16px", marginBottom: "24px" }}>
         <div style={cardStyle}>
           <small>TOTAL INVOICES</small>
@@ -127,7 +152,6 @@ const BillingPage = () => {
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
       <div className="no-print" style={{ display: "flex", gap: "12px", marginBottom: "16px" }}>
         <input
           type="text"
@@ -147,7 +171,6 @@ const BillingPage = () => {
         </select>
       </div>
 
-      {/* Invoices Table */}
       <div className="no-print" style={tableContainerStyle}>
         <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
           <thead>
@@ -181,14 +204,14 @@ const BillingPage = () => {
                   <td style={cellStyle}>{typeof inv.patient === "object" ? inv.patient?.name : inv.patient || "N/A"}</td>
                   <td style={cellStyle}>{typeof inv.doctor === "object" ? inv.doctor?.name : inv.doctor || "N/A"}</td>
                   <td style={cellStyle}>{inv.paymentMethod || "Unpaid"}</td>
-                  <td style={cellStyle}>${(inv.amount || 0).toFixed(2)}</td>
+                  <td style={cellStyle}>${Number(inv.amount || 0).toFixed(2)}</td>
                   <td style={cellStyle}>
                     <span style={inv.status === "paid" ? paidBadge : pendingBadge}>
                       {inv.status?.toUpperCase() || "PENDING"}
                     </span>
                   </td>
                   <td style={{ ...cellStyle, display: "flex", gap: "8px" }}>
-                    {inv.status !== "paid" && (
+                    {inv.status !== "paid" && isAdminOrDoctor && (
                       <button
                         onClick={() => {
                           setSelectedInvoiceId(inv._id);
@@ -213,7 +236,6 @@ const BillingPage = () => {
         </table>
       </div>
 
-      {/* PROCESS PAYMENT MODAL */}
       {isPayModalOpen && (
         <div style={modalOverlayStyle}>
           <div style={modalContentStyle}>
@@ -245,88 +267,16 @@ const BillingPage = () => {
         </div>
       )}
 
-      {/* PRINTABLE INVOICE RECEIPT MODAL */}
       {selectedInvoiceForPrint && (
-        <div style={modalOverlayStyle}>
-          <div style={{ ...modalContentStyle, maxWidth: "600px", padding: "32px" }} ref={printRef}>
-            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "2px solid #2563eb", paddingBottom: "16px", marginBottom: "20px" }}>
-              <div>
-                <h2 style={{ margin: 0, color: "#2563eb" }}>HealthBridge Hospital</h2>
-                <small style={{ color: "#6b7280" }}>Official Medical Receipt</small>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <h4 style={{ margin: 0 }}>INVOICE #{selectedInvoiceForPrint._id?.substring(0, 8).toUpperCase()}</h4>
-                <small style={{ color: "#6b7280" }}>Date: {new Date().toLocaleDateString()}</small>
-              </div>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "24px" }}>
-              <div>
-                <p style={{ margin: 0, fontWeight: "bold", fontSize: "12px", color: "#6b7280" }}>PATIENT DETAILS</p>
-                <p style={{ margin: "4px 0", fontWeight: "bold" }}>{typeof selectedInvoiceForPrint.patient === "object" ? selectedInvoiceForPrint.patient?.name : selectedInvoiceForPrint.patient || "N/A"}</p>
-                <p style={{ margin: 0, fontSize: "14px", color: "#4b5563" }}>{selectedInvoiceForPrint.patient?.email || ""}</p>
-              </div>
-              <div>
-                <p style={{ margin: 0, fontWeight: "bold", fontSize: "12px", color: "#6b7280" }}>ATTENDING DOCTOR</p>
-                <p style={{ margin: "4px 0", fontWeight: "bold" }}>{typeof selectedInvoiceForPrint.doctor === "object" ? selectedInvoiceForPrint.doctor?.name : selectedInvoiceForPrint.doctor || "N/A"}</p>
-                <p style={{ margin: 0, fontSize: "14px", color: "#4b5563" }}>{selectedInvoiceForPrint.doctor?.specialization || "General Medicine"}</p>
-              </div>
-            </div>
-
-            <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: "24px" }}>
-              <thead>
-                <tr style={{ backgroundColor: "#f3f4f6" }}>
-                  <th style={{ padding: "8px", textAlign: "left", fontSize: "12px" }}>DESCRIPTION</th>
-                  <th style={{ padding: "8px", textAlign: "right", fontSize: "12px" }}>AMOUNT</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td style={{ padding: "12px 8px", borderBottom: "1px solid #e5e7eb" }}>
-                    Medical Consultation & Procedure
-                  </td>
-                  <td style={{ padding: "12px 8px", textAlign: "right", borderBottom: "1px solid #e5e7eb" }}>
-                    ${(selectedInvoiceForPrint.amount || 0).toFixed(2)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
-              <div>
-                <span style={selectedInvoiceForPrint.status === "paid" ? paidBadge : pendingBadge}>
-                  STATUS: {selectedInvoiceForPrint.status?.toUpperCase()}
-                </span>
-                {selectedInvoiceForPrint.paymentMethod && (
-                  <p style={{ margin: "4px 0 0 0", fontSize: "12px", color: "#4b5563" }}>
-                    Paid via: {selectedInvoiceForPrint.paymentMethod}
-                  </p>
-                )}
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <span style={{ fontSize: "14px", color: "#6b7280" }}>Total Due: </span>
-                <span style={{ fontSize: "20px", fontWeight: "bold", color: "#111827" }}>
-                  ${(selectedInvoiceForPrint.amount || 0).toFixed(2)}
-                </span>
-              </div>
-            </div>
-
-            <div className="no-print" style={{ display: "flex", justifyContent: "flex-end", gap: "12px", borderTop: "1px solid #e5e7eb", paddingTop: "16px" }}>
-              <button onClick={() => setSelectedInvoiceForPrint(null)} style={cancelButtonStyle}>
-                Close
-              </button>
-              <button onClick={handlePrint} style={{ ...confirmButtonStyle, background: "#16a34a" }}>
-                🖨️ Print / Save PDF
-              </button>
-            </div>
-          </div>
-        </div>
+        <PrintableInvoiceModal
+          invoice={selectedInvoiceForPrint}
+          onClose={() => setSelectedInvoiceForPrint(null)}
+        />
       )}
     </div>
   );
 };
 
-// Inline CSS
 const cardStyle = { background: "#fff", padding: "16px", borderRadius: "8px", border: "1px solid #e5e7eb" };
 const tableContainerStyle = { background: "#fff", borderRadius: "8px", border: "1px solid #e5e7eb", overflow: "hidden" };
 const cellStyle = { padding: "12px 16px", fontSize: "14px" };

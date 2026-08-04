@@ -6,9 +6,7 @@ const router = express.Router();
 
 router.use(protect);
 
-router.get('/', authorizeRoles('Admin', 'Doctor', 'Patient'), getInvoices);
-
-// Fix: Allow both 'Admin' AND 'Doctor' to mark invoices as paid
-router.put('/:id/pay', authorizeRoles('Admin', 'Doctor'), payInvoice);
+router.get('/', authorizeRoles('admin', 'doctor', 'patient', 'Admin', 'Doctor', 'Patient'), getInvoices);
+router.put('/:id/pay', authorizeRoles('admin', 'doctor', 'patient', 'Admin', 'Doctor', 'Patient'), payInvoice);
 
 export default router;

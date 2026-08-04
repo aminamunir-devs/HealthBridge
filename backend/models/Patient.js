@@ -2,10 +2,10 @@ import mongoose from "mongoose";
 
 const patientSchema = new mongoose.Schema(
   {
-    // 👈 LINK PATIENT TO USER ACCOUNT
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
+      required: [true, "Linked User account ID is required"],
     },
     name: {
       type: String,
