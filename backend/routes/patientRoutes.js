@@ -19,4 +19,4 @@ router.post("/", createPatient);
 router.put("/:id", updatePatient);
 router.delete("/:id", deletePatient);
 
-export default route
+export default router;

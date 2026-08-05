@@ -7,6 +7,7 @@ import PatientPage from './pages/PatientPage';
 import PatientDashboard from './pages/PatientDashboard';
 import DoctorPage from './pages/DoctorPage';
 import AppointmentsPage from './pages/AppointmentsPage';
+import BillingPage from "./pages/BillingPage";
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -66,6 +67,10 @@ export default function App() {
 
     if (activeTab === 'doctors') {
       return <DoctorPage user={user} />;
+    }
+
+    if (activeTab === 'billing') {
+      return <BillingPage user={user} />;
     }
 
     // Default views by role

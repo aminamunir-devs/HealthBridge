@@ -1,68 +1,137 @@
 import MedicalRecord from '../models/MedicalRecord.js';
 import Appointment from '../models/Appointment.js';
-import Patient from '../models/Patient.js';
 import Doctor from '../models/Doctor.js';
+import Patient from '../models/Patient.js';
+import { createInvoiceForAppointment } from './invoiceController.js';
 
 export const createMedicalRecord = async (req, res) => {
   try {
-    const { appointmentId, diagnosis, prescription, notes } = req.body;
+    const { appointmentId, diagnosis, prescribedMedicines, clinicalNotes } = req.body;
 
-    const appointment = await Appointment.findById(appointmentId);
+    const appointment = await Appointment.findById(appointmentId).populate('doctor');
     if (!appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
+    const userId = (req.user?.id || req.user?._id)?.toString();
+    const userRole = (req.user?.role || '').toLowerCase();
 
-    if (req.user.role === 'Doctor') {
-      const doctorDoc = await Doctor.findOne({ user: req.user._id });
-      if (!doctorDoc || appointment.doctor.toString() !== doctorDoc._id.toString()) {
-        return res.status(403).json({
-          message: 'Not authorized to create medical records for this appointment',
-        });
-      }
+    // Look up Doctor profile purely by linked User ID
+    let doctorDoc = null;
+    if (userId) {
+      doctorDoc = await Doctor.findOne({ user: userId });
     }
 
-    const record = await MedicalRecord.create({
+    // Extract IDs securely
+    const doctorDocId = doctorDoc?._id?.toString() ?? '';
+    const apptDocId = appointment.doctor?._id ? appointment.doctor._id.toString() : (appointment.doctor?.toString() ?? '');
+    const apptDocUserId = appointment.doctor?.user ? appointment.doctor.user.toString() : '';
+
+    // SECURE AUTHORIZATION CHECK
+    const isAdmin = userRole === 'admin' || userRole === 'administrator';
+    const isDoctorByDocId = doctorDocId && doctorDocId === apptDocId;
+    const isDoctorByUserId = apptDocUserId && apptDocUserId === userId;
+
+    const isAssignedDoctor = isDoctorByDocId || isDoctorByUserId;
+
+    if (!isAdmin && !isAssignedDoctor) {
+      return res.status(403).json({
+        message: 'Not authorized: Only the assigned doctor or an Admin can create medical records for this appointment.',
+      });
+    }
+
+    // Create Medical Record
+    const medicalRecord = await MedicalRecord.create({
       appointment: appointmentId,
-      patient: appointment.patient,
-      doctor: appointment.doctor,
+      patient: appointment.patient?._id || appointment.patient,
+      doctor: doctorDoc?._id || appointment.doctor,
       diagnosis,
-      prescription,
-      notes,
+      prescribedMedicines,
+      clinicalNotes,
     });
 
-   
+    // Update appointment status to COMPLETED
     appointment.status = 'completed';
     await appointment.save();
 
-    const populatedRecord = await MedicalRecord.findById(record._id)
-      .populate('patient', 'name email contact')
-      .populate('doctor', 'name specialization department')
-      .populate('appointment', 'date timeSlot reason');
+    // Auto-generate invoice
+    await createInvoiceForAppointment(appointment._id, appointment.patient, appointment.doctor);
 
-    return res.status(201).json({ success: true, data: populatedRecord });
+    return res.status(201).json({
+      success: true,
+      message: 'Medical record added and invoice generated successfully',
+      data: medicalRecord,
+    });
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Error creating medical record' });
+    return res.status(500).json({ message: `Server error: ${error.message}` });
   }
 };
 
 export const getMedicalRecords = async (req, res) => {
   try {
+    const userId = (req.user?.id || req.user?._id)?.toString();
+    const userRole = (req.user?.role || '').toLowerCase();
+
+    if (!userId) {
+      return res.status(401).json({ message: 'Unauthorized: Missing user context' });
+    }
+
     let query = {};
 
-    
-    if (req.user.role === 'Patient') {
-      const patientDoc = await Patient.findOne({ user: req.user._id });
-      query = { patient: patientDoc ? patientDoc._id : null };
-    } else if (req.user.role === 'Doctor') {
-      const doctorDoc = await Doctor.findOne({ user: req.user._id });
-      query = { doctor: doctorDoc ? doctorDoc._id : null };
+    // 1. ADMIN ACCESS
+    if (userRole === 'admin' || userRole === 'administrator') {
+      if (req.query.patientId) {
+        const patientDoc = await Patient.findOne({
+          $or: [{ _id: req.query.patientId }, { user: req.query.patientId }]
+        });
+        query = { patient: patientDoc ? patientDoc._id : req.query.patientId };
+      }
+    } 
+    // 2. PATIENT ACCESS (Strict IDOR Protection)
+    else if (userRole.includes('patient')) {
+      const patientDoc = await Patient.findOne({ user: userId });
+      if (!patientDoc) {
+        return res.status(404).json({ message: 'Patient profile not found' });
+      }
+
+      // If passing a patientId in query, prevent viewing another patient's data
+      if (req.query.patientId) {
+        const requestedId = req.query.patientId.toString();
+        const patientProfileId = patientDoc._id.toString();
+        const patientUserId = patientDoc.user?.toString();
+
+        if (requestedId !== patientProfileId && requestedId !== patientUserId) {
+          return res.status(403).json({ message: 'Forbidden: You cannot access medical records for another patient' });
+        }
+      }
+
+      query = { patient: patientDoc._id };
+    } 
+    // 3. DOCTOR ACCESS
+    else if (userRole.includes('doctor')) {
+      const doctorDoc = await Doctor.findOne({ user: userId });
+      if (!doctorDoc) {
+        return res.status(404).json({ message: 'Doctor profile not found' });
+      }
+
+      if (req.query.patientId) {
+        const patientDoc = await Patient.findOne({
+          $or: [{ _id: req.query.patientId }, { user: req.query.patientId }]
+        });
+        query = { patient: patientDoc ? patientDoc._id : req.query.patientId, doctor: doctorDoc._id };
+      } else {
+        query = { doctor: doctorDoc._id };
+      }
+    } 
+    // FAIL-CLOSED DEFAULT
+    else {
+      return res.status(403).json({ message: 'Access denied: Unrecognized role' });
     }
 
     const records = await MedicalRecord.find(query)
-      .populate('patient', 'name email contact')
+      .populate('patient', 'name email contact medicalHistory gender age')
       .populate('doctor', 'name specialization department')
-      .populate('appointment', 'date timeSlot reason')
+      .populate('appointment', 'date timeSlot reason status')
       .sort({ createdAt: -1 });
 
     return res.status(200).json({ success: true, data: records });
