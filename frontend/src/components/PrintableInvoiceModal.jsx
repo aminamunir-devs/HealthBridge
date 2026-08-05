@@ -1,5 +1,3 @@
-
-
 export default function PrintableInvoiceModal({ invoice, onClose }) {
   if (!invoice) return null;
 
@@ -7,109 +5,139 @@ export default function PrintableInvoiceModal({ invoice, onClose }) {
     window.print();
   };
 
+  const handleDownloadPDF = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(`/api/invoices/${invoice._id}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) throw new Error("Failed to download PDF");
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Invoice-${invoice.invoiceNumber || invoice._id.substring(0, 8)}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Download Error:", error);
+      alert("Error downloading server-generated PDF. Using browser print instead.");
+      window.print();
+    }
+  };
+
   const formattedDate = invoice.createdAt
-    ? new Date(invoice.createdAt).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      })
+    ? new Date(invoice.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
     : new Date().toLocaleDateString();
 
-  const formattedPaymentDate = invoice.paymentDate
-    ? new Date(invoice.paymentDate).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      })
-    : "N/A";
-
-  const subtotal = Number(invoice.subtotal || invoice.amount || 100);
-  const tax = Number(invoice.tax || 0);
-  const discount = Number(invoice.discount || 0);
-  const total = Number(invoice.amount || subtotal + tax - discount);
+  const subtotal = Number(invoice.subtotal || invoice.amount || 0);
+  const tax = Number(invoice.taxAmount || invoice.tax || 0);
+  const discount = Number(invoice.discountAmount || invoice.discount || 0);
+  const grandTotal = Number(invoice.grandTotal || invoice.amount || subtotal + tax - discount);
 
   const lineItems = invoice.items && invoice.items.length > 0
     ? invoice.items
-    : [
-        { description: "General Medical Consultation & Examination", amount: subtotal },
-      ];
+    : [{ description: "General Medical Consultation", unitPrice: subtotal, quantity: 1, amount: subtotal }];
+
+  // Safe Doctor Name Helper
+  const getDoctorName = () => {
+    if (!invoice.doctor && !invoice.doctorName) return "Unassigned";
+    if (typeof invoice.doctorName === "string" && invoice.doctorName) return invoice.doctorName;
+    if (typeof invoice.doctor === "string" && invoice.doctor) return invoice.doctor;
+    if (typeof invoice.doctor === "object" && invoice.doctor !== null) {
+      return (
+        invoice.doctor.name ||
+        invoice.doctor.fullName ||
+        invoice.doctor.user?.name ||
+        invoice.doctor.user?.fullName ||
+        "Unassigned"
+      );
+    }
+    return "Unassigned";
+  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
       <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-8 space-y-6 print:p-0 print:shadow-none">
         
-        {/* Header Controls */}
+        {/* Actions */}
         <div className="flex justify-between items-center border-b pb-4 print:hidden">
-          <h2 className="text-xl font-bold text-gray-800">Official Tax Invoice</h2>
+          <h2 className="text-xl font-bold text-gray-800">Official Invoice & Receipt</h2>
           <div className="space-x-2">
             <button
-              onClick={handlePrint}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm rounded-lg shadow transition-colors"
+              onClick={handleDownloadPDF}
+              className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white font-medium text-sm rounded-lg shadow"
             >
-              🖨️ Print / Download PDF
+              📥 Download PDF
             </button>
             <button
-              onClick={onClose}
-              className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium text-sm rounded-lg transition-colors"
+              onClick={handlePrint}
+              className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm rounded-lg shadow"
             >
+              🖨️ Print
+            </button>
+            <button onClick={onClose} className="px-3 py-2 bg-gray-100 text-gray-700 font-medium text-sm rounded-lg">
               Close
             </button>
           </div>
         </div>
 
-        {/* Receipt Body */}
+        {/* Invoice Header */}
         <div className="space-y-6">
           <div className="flex justify-between items-start border-b border-gray-200 pb-6">
             <div>
               <h1 className="text-2xl font-bold text-blue-600">HealthBridge Hospital</h1>
               <p className="text-xs text-gray-500 mt-1">123 Health Sciences Blvd, Medical District</p>
               <p className="text-xs text-gray-500">Contact: billing@healthbridge.com | +1 (800) 555-0199</p>
-              <p className="text-xs text-gray-500">Tax ID: HB-9948201-X</p>
             </div>
             <div className="text-right">
-              <span
-                className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide mb-2 ${
-                  invoice.status === "paid"
-                    ? "bg-green-100 text-green-800 border border-green-300"
-                    : "bg-yellow-100 text-yellow-800 border border-yellow-300"
-                }`}
-              >
-                {invoice.status || "PENDING"}
+              <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase ${
+                invoice.status === "paid" ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"
+              }`}>
+                {invoice.status?.toUpperCase() || "PENDING"}
               </span>
-              <p className="text-sm font-semibold text-gray-700">
-                Invoice #: <span className="font-mono text-blue-600">HB-INV-{invoice._id?.slice(-6).toUpperCase()}</span>
+              <p className="text-sm font-semibold text-gray-700 mt-2">
+                Invoice #: <span className="font-mono text-blue-600">{invoice.invoiceNumber || `INV-${invoice._id?.slice(-6).toUpperCase()}`}</span>
               </p>
               <p className="text-xs text-gray-500">Issued: {formattedDate}</p>
             </div>
           </div>
 
+          {/* Details */}
           <div className="grid grid-cols-2 gap-6 bg-gray-50 p-4 rounded-lg text-sm border border-gray-100">
             <div>
-              <p className="text-xs font-bold text-gray-400 uppercase">Billed To (Patient)</p>
+              <p className="text-xs font-bold text-gray-400 uppercase">Patient Information</p>
               <p className="font-semibold text-gray-800 mt-1">{invoice.patient?.name || "Patient"}</p>
               <p className="text-xs text-gray-600">{invoice.patient?.email || "N/A"}</p>
-              <p className="text-xs text-gray-600">Phone: {invoice.patient?.contact || "N/A"}</p>
             </div>
             <div>
               <p className="text-xs font-bold text-gray-400 uppercase">Attending Doctor</p>
-              <p className="font-semibold text-gray-800 mt-1">Dr. {invoice.doctor?.name || "Practitioner"}</p>
-              <p className="text-xs text-gray-600">Dept: {invoice.doctor?.department || "General Medicine"}</p>
-              <p className="text-xs text-gray-600">Spec: {invoice.doctor?.specialization || "Clinical Consultation"}</p>
+              <p className="font-semibold text-gray-800 mt-1">Dr. {getDoctorName()}</p>
+              <p className="text-xs text-gray-600">{invoice.doctor?.specialization || "General Practitioner"}</p>
             </div>
           </div>
 
+          {/* Line Items Table */}
           <div>
             <table className="w-full text-left text-sm border-collapse">
               <thead>
                 <tr className="bg-gray-100 text-gray-600 font-semibold text-xs uppercase border-b">
-                  <th className="p-3">Service / Description</th>
-                  <th className="p-3 text-right">Amount</th>
+                  <th className="p-3">Item Description</th>
+                  <th className="p-3 text-center">Qty</th>
+                  <th className="p-3 text-right">Unit Price</th>
+                  <th className="p-3 text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {lineItems.map((item, idx) => (
                   <tr key={idx}>
                     <td className="p-3 text-gray-800">{item.description}</td>
+                    <td className="p-3 text-center text-gray-600">{item.quantity || 1}</td>
+                    <td className="p-3 text-right text-gray-600">${Number(item.unitPrice || item.amount || 0).toFixed(2)}</td>
                     <td className="p-3 text-right font-medium text-gray-800">${Number(item.amount || 0).toFixed(2)}</td>
                   </tr>
                 ))}
@@ -117,12 +145,16 @@ export default function PrintableInvoiceModal({ invoice, onClose }) {
             </table>
           </div>
 
+          {/* Calculation Summary */}
           <div className="grid grid-cols-2 gap-6 pt-4 border-t border-gray-200">
             <div className="space-y-1 text-xs text-gray-600 bg-blue-50 p-3 rounded-lg border border-blue-100">
-              <p className="font-bold text-blue-900 text-sm mb-1">Payment Details</p>
-              <p><span className="font-medium">Payment Method:</span> {invoice.paymentMethod || "Unpaid"}</p>
-              <p><span className="font-medium">Payment Date:</span> {formattedPaymentDate}</p>
-              <p><span className="font-medium">Status:</span> {invoice.status === 'paid' ? 'Completed' : 'Pending Administrative Confirmation'}</p>
+              <p className="font-bold text-blue-900 text-sm mb-1">Payment Method</p>
+              <p><span className="font-medium">Method:</span> {invoice.paymentMethod || "Pending Payment"}</p>
+              {invoice.stripeReceiptUrl && (
+                <a href={invoice.stripeReceiptUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline text-xs">
+                  View Stripe Digital Receipt
+                </a>
+              )}
             </div>
 
             <div className="space-y-2 text-right text-sm">
@@ -131,7 +163,7 @@ export default function PrintableInvoiceModal({ invoice, onClose }) {
                 <span>${subtotal.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-gray-600">
-                <span>Tax / VAT (0%):</span>
+                <span>Tax / VAT:</span>
                 <span>${tax.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-gray-600">
@@ -139,14 +171,10 @@ export default function PrintableInvoiceModal({ invoice, onClose }) {
                 <span>-${discount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between font-bold text-lg text-gray-900 pt-2 border-t">
-                <span>Total Due:</span>
-                <span className="text-blue-600">${total.toFixed(2)}</span>
+                <span>Grand Total:</span>
+                <span className="text-blue-600">${grandTotal.toFixed(2)}</span>
               </div>
             </div>
-          </div>
-
-          <div className="text-center pt-6 border-t border-gray-100 text-xs text-gray-400">
-            Thank you for choosing HealthBridge Medical Center. For payment queries, contact support@healthbridge.com.
           </div>
         </div>
       </div>
