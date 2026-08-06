@@ -5,14 +5,43 @@ const escapeRegex = (text) => text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, "\\$&");
 
 export const getPatients = async (req, res) => {
   try {
-    const search = req.query.search;
     
-   
+    const search = req.query.search;
     const safeSearch = search ? escapeRegex(search) : "";
-    const query = safeSearch ? { name: { $regex: safeSearch, $options: "i" } } : {};
+    
+    
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+    const skip = (page - 1) * limit;
 
-    const patient = await Patient.find(query);
-    res.json({ success: true, data: patient });
+    
+    const query = safeSearch
+      ? {
+          $or: [
+            { name: { $regex: safeSearch, $options: "i" } },
+            { contact: { $regex: safeSearch, $options: "i" } },
+          ],
+        }
+      : {};
+
+    
+    const total = await Patient.countDocuments(query);
+    const patients = await Patient.find(query)
+      .sort({ createdAt: -1 }) 
+      .skip(skip)
+      .limit(limit);
+
+    
+    res.status(200).json({
+      success: true,
+      data: patients,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -2,10 +2,21 @@ import { useState, useEffect } from "react";
 import PatientList from "../components/PatientList";
 import PatientFormModal from "../components/PatientFormModal";
 import DeleteModal from "../components/DeleteModal";
+import Pagination from "../components/Pagination";
 
 export default function PatientPage({ user }) {
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState("");
+  
+  
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  });
+  const [loading, setLoading] = useState(false);
 
   const [showFormModal, setShowFormModal] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
@@ -24,51 +35,23 @@ export default function PatientPage({ user }) {
 
   const [formData, setFormData] = useState(initialFormState);
 
-  useEffect(() => {
-    let isMounted = true;
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    setPage(1);
+  };
 
-    const fetchPatients = async () => {
-      try {
-        const token = localStorage.getItem("token");
-        const url = search
-          ? `/api/patients?search=${encodeURIComponent(search)}`
-          : "/api/patients";
-
-        const response = await fetch(url, {
-          method: "GET",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        const result = await response.json();
-
-        if (isMounted && result.success) {
-          setPatients(result.data);
-        } else if (isMounted && Array.isArray(result)) {
-          setPatients(result);
-        }
-      } catch (err) {
-        console.error("Failed to load patients:", err);
-      }
-    };
-
-    fetchPatients();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [search]);
-
-  const refreshPatients = async () => {
+  const fetchPatients = async () => {
+    setLoading(true);
     try {
       const token = localStorage.getItem("token");
-      const url = search
-        ? `/api/patients?search=${encodeURIComponent(search)}`
-        : "/api/patients";
+      
+      // Build query string with search, page, and limit
+      const queryParams = new URLSearchParams();
+      if (search) queryParams.append("search", search);
+      queryParams.append("page", page);
+      queryParams.append("limit", 10);
 
-      const response = await fetch(url, {
+      const response = await fetch(`/api/patients?${queryParams.toString()}`, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -79,13 +62,33 @@ export default function PatientPage({ user }) {
       const result = await response.json();
 
       if (result.success) {
-        setPatients(result.data);
+        setPatients(result.data || []);
+        if (result.pagination) {
+          setPagination(result.pagination);
+        }
       } else if (Array.isArray(result)) {
+        // Fallback for array response
         setPatients(result);
       }
     } catch (err) {
       console.error("Failed to load patients:", err);
+    } finally {
+      setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    let isMounted = true;
+    if (isMounted) {
+      fetchPatients();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [search, page]);
+
+  const refreshPatients = () => {
+    fetchPatients();
   };
 
   const handleOpenAdd = () => {
@@ -178,8 +181,8 @@ export default function PatientPage({ user }) {
     }
   };
 
-  // Gate patient registration action to Admins only
-  const canAddPatient = user?.role === "Admin";
+
+  const canAddPatient = user?.role === "Admin" || user?.role === "admin";
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 sm:p-8">
@@ -187,11 +190,18 @@ export default function PatientPage({ user }) {
         <PatientList
           patients={patients}
           search={search}
-          setSearch={setSearch}
+          setSearch={handleSearchChange}
           onEdit={handleOpenEdit}
           onDelete={(id) => setDeleteId(id)}
           onAddNew={canAddPatient ? handleOpenAdd : null}
           user={user}
+          loading={loading}
+        />
+
+
+        <Pagination
+          pagination={pagination}
+          onPageChange={(newPage) => setPage(newPage)}
         />
 
         <PatientFormModal

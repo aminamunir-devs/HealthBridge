@@ -1,5 +1,3 @@
-
-
 export default function PatientList({
   patients,
   search,
@@ -7,6 +5,7 @@ export default function PatientList({
   onEdit,
   onDelete,
   onAddNew,
+  loading, // 👈 Added loading prop
 }) {
   return (
     <div className="bg-white rounded-2xl shadow-xs border border-gray-100 overflow-hidden">
@@ -22,19 +21,21 @@ export default function PatientList({
           {/* Search Input */}
           <input
             type="text"
-            placeholder="Search patients by name..."
+            placeholder="Search patients..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="px-3.5 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none w-full sm:w-64"
           />
 
           {/* Add New Button */}
-          <button
-            onClick={onAddNew}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm px-4 py-2 rounded-lg transition shadow-xs cursor-pointer whitespace-nowrap"
-          >
-            + Add New Patient
-          </button>
+          {onAddNew && (
+            <button
+              onClick={onAddNew}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm px-4 py-2 rounded-lg transition shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              + Add New Patient
+            </button>
+          )}
         </div>
       </div>
 
@@ -48,12 +49,21 @@ export default function PatientList({
               <th className="px-6 py-3">Gender</th>
               <th className="px-6 py-3">Contact</th>
               <th className="px-6 py-3">Medical History</th>
-              {/* 🌟 ADDED ACTIONS COLUMN HEADER */}
               <th className="px-6 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {patients.length > 0 ? (
+            {loading ? (
+              /* Loading State Indicator */
+              <tr>
+                <td colSpan="6" className="px-6 py-8 text-center text-blue-600 font-medium">
+                  <div className="flex justify-center items-center gap-2">
+                    <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                    Loading patients...
+                  </div>
+                </td>
+              </tr>
+            ) : patients.length > 0 ? (
               patients.map((patient) => (
                 <tr key={patient._id} className="hover:bg-gray-50/50 transition">
                   <td className="px-6 py-4 font-semibold text-gray-900">{patient.name}</td>
@@ -73,8 +83,6 @@ export default function PatientList({
                   <td className="px-6 py-4 text-gray-400 italic">
                     {patient.medicalHistory || 'None recorded'}
                   </td>
-                  
-                  {/* 🌟 ADDED EDIT & DELETE BUTTONS */}
                   <td className="px-6 py-4 text-right space-x-2">
                     <button
                       onClick={() => onEdit(patient)}

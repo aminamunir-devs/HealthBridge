@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import AddDoctorModal from '../components/AddDoctorModal';
 import EditDoctorModal from '../components/EditDoctorModal';
+import Pagination from '../components/Pagination';
 
 export default function DoctorPage({ user }) {
   const [doctors, setDoctors] = useState([]);
@@ -10,53 +11,71 @@ export default function DoctorPage({ user }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoctor, setEditingDoctor] = useState(null);
 
+  
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  });
 
-  const fetchDoctors = useCallback(async (isMounted = true) => {
+  
+  const handleSearchChange = (e) => {
+    setSearchTerm(e.target.value);
+    setPage(1);
+  };
+
+
+  const handleDeptChange = (e) => {
+    setSelectedDept(e.target.value);
+    setPage(1);
+  };
+
+  const fetchDoctors = useCallback(async () => {
+    setLoading(true);
     try {
       const token = localStorage.getItem('token');
 
-      const response = await fetch('/api/doctors', {
+      
+      const queryParams = new URLSearchParams();
+      if (searchTerm) queryParams.append('search', searchTerm);
+      queryParams.append('page', page);
+      queryParams.append('limit', 10);
+
+      const response = await fetch(`/api/doctors?${queryParams.toString()}`, {
         headers: {
-          'Authorization': `Bearer ${token}`,
+          Authorization: `Bearer ${token}`,
         },
       });
 
       const data = await response.json();
 
-      if (!isMounted) return;
-
-      if (Array.isArray(data)) {
-        setDoctors(data);
+      if (data.success) {
+        setDoctors(data.data || []);
+        if (data.pagination) {
+          setPagination(data.pagination);
+        }
         setError('');
-      } else if (data.success && data.data) {
-        setDoctors(data.data);
+      } else if (Array.isArray(data)) {
+        
+        setDoctors(data);
         setError('');
       } else {
         setError(data.message || 'Failed to load doctors');
       }
-    } catch (err) {
-      if (isMounted) {
-        console.error(err);
-        setError('Server connection error. Please try again.');
-      }
+   } catch (err) {
+      console.error(err);
+      setError('Server connection error. Please try again.');
     } finally {
-      if (isMounted) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
-  }, []);
+  }, [searchTerm, page]);
 
- useEffect(() => {
-    let isMounted = true;
-    
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchDoctors(isMounted);
-
-    return () => {
-      isMounted = false;
-    };
+  useEffect(() => {
+    fetchDoctors();
   }, [fetchDoctors]);
 
   const handleDeleteDoctor = async (id) => {
@@ -67,7 +86,7 @@ export default function DoctorPage({ user }) {
       const response = await fetch(`/api/doctors/${id}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          Authorization: `Bearer ${token}`,
         },
       });
 
@@ -83,58 +102,46 @@ export default function DoctorPage({ user }) {
     }
   };
 
+  
   const filteredDoctors = doctors.filter((doc) => {
-    const matchesSearch =
-      doc.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      doc.specialization?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      doc.department?.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesDept = selectedDept
-      ? doc.department?.toLowerCase() === selectedDept.toLowerCase()
-      : true;
-
-    return matchesSearch && matchesDept;
+    if (!selectedDept) return true;
+    return doc.department?.toLowerCase() === selectedDept.toLowerCase();
   });
 
   const departments = [...new Set(doctors.map((d) => d.department).filter(Boolean))];
-
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
+  const isAdmin = user?.role?.toLowerCase() === 'admin';
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6">
+      
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">
             Doctor Directory
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Showing {filteredDoctors.length} of {doctors.length} registered doctors
+            Manage registered doctors and view schedules
           </p>
         </div>
 
-        {user?.role === 'Admin' && (
+        {isAdmin && (
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors cursor-pointer shadow-sm"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors cursor-pointer shadow-xs"
           >
             + Add New Doctor
           </button>
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-4 bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+      
+      <div className="flex flex-col sm:flex-row gap-4 bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
         <div className="flex-1">
           <input
             type="text"
-            placeholder="Search by name, specialization, or department..."
+            placeholder="Search by name, ID, or specialization..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={handleSearchChange}
             className="w-full px-4 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -142,7 +149,7 @@ export default function DoctorPage({ user }) {
         {departments.length > 0 && (
           <select
             value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value)}
+            onChange={handleDeptChange}
             className="px-4 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
           >
             <option value="">All Departments</option>
@@ -155,22 +162,31 @@ export default function DoctorPage({ user }) {
         )}
       </div>
 
+
       {error && (
         <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-md">
           <p className="text-red-700 text-sm font-medium">{error}</p>
         </div>
       )}
 
-      {filteredDoctors.length === 0 ? (
-        <div className="text-center py-12 bg-white rounded-xl border border-gray-200 shadow-sm">
+      {loading ? (
+        <div className="flex justify-center items-center py-16 bg-white rounded-xl border border-gray-200 shadow-xs">
+          <div className="flex items-center gap-3 text-blue-600 font-medium text-sm">
+            <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+            Loading doctors...
+          </div>
+        </div>
+      ) : filteredDoctors.length === 0 ? (
+        <div className="text-center py-12 bg-white rounded-xl border border-gray-200 shadow-xs">
           <p className="text-gray-500 text-sm">No doctors match your filter criteria.</p>
         </div>
       ) : (
+  
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDoctors.map((doc) => (
             <div
               key={doc._id}
-              className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between space-y-4"
+              className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between space-y-4"
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
@@ -193,18 +209,18 @@ export default function DoctorPage({ user }) {
                     </div>
                   </div>
 
-                  {user?.role === 'Admin' && (
+                  {isAdmin && (
                     <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => setEditingDoctor(doc)}
-                        className="text-blue-600 hover:text-blue-800 text-xs font-semibold px-2 py-1 bg-blue-50 rounded border border-blue-200 transition-colors"
+                        className="text-blue-600 hover:text-blue-800 text-xs font-semibold px-2 py-1 bg-blue-50 rounded border border-blue-200 transition-colors cursor-pointer"
                         title="Edit Doctor"
                       >
                         Edit
                       </button>
                       <button
                         onClick={() => handleDeleteDoctor(doc._id)}
-                        className="text-red-500 hover:text-red-700 text-xs font-semibold px-2 py-1 bg-red-50 rounded border border-red-200 transition-colors"
+                        className="text-red-500 hover:text-red-700 text-xs font-semibold px-2 py-1 bg-red-50 rounded border border-red-200 transition-colors cursor-pointer"
                         title="Delete Doctor"
                       >
                         Delete
@@ -247,6 +263,13 @@ export default function DoctorPage({ user }) {
         </div>
       )}
 
+      {/* Pagination Controls */}
+      <Pagination
+        pagination={pagination}
+        onPageChange={(newPage) => setPage(newPage)}
+      />
+
+      {/* Modals */}
       <AddDoctorModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}

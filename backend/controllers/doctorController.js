@@ -4,6 +4,12 @@ import { escapeRegex } from '../utils/helpers.js';
 export const getDoctors = async (req, res) => {
   try {
     const { specialization, department, search } = req.query;
+    
+    
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+    const skip = (page - 1) * limit;
+
     let query = {};
 
     if (specialization) {
@@ -23,8 +29,24 @@ export const getDoctors = async (req, res) => {
       ];
     }
 
-    const doctors = await Doctor.find(query);
-    res.json(doctors);
+    
+    const total = await Doctor.countDocuments(query);
+    const doctors = await Doctor.find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit);
+
+  
+    res.json({
+      success: true,
+      data: doctors,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server error fetching doctors' });
   }
