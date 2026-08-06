@@ -1,5 +1,6 @@
+import NotificationBell from './NotificationBell';
+
 export default function Header({ user, onLogout, activeTab, setActiveTab }) {
-  // Normalize role check (case-insensitive fallback)
   const role = user?.role?.toLowerCase();
   const isPatient = role === "patient";
 
@@ -49,7 +50,6 @@ export default function Header({ user, onLogout, activeTab, setActiveTab }) {
             </button>
           )}
 
-          {/* Dynamic Billing Tab Label */}
           <button
             onClick={() => setActiveTab('billing')}
             className={`px-3 py-1.5 rounded-lg transition-colors ${
@@ -62,6 +62,7 @@ export default function Header({ user, onLogout, activeTab, setActiveTab }) {
       </div>
 
       <div className="flex items-center gap-4">
+        <NotificationBell />
         <span className="text-sm font-semibold text-gray-700">
           {user?.name || user?.email} ({user?.role})
         </span>

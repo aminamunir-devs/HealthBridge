@@ -10,33 +10,56 @@ export const protect = async (req, res, next) => {
     try {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      req.user = decoded;
+      req.user = {
+        ...decoded,
+        _id: decoded._id || decoded.id,
+      };
       return next();
     } catch (error) {
-      return res.status(401).json({ message: 'Not authorized, token failed' });
+      return res.status(401).json({ 
+        success: false, 
+        message: 'Not authorized, token failed' 
+      });
     }
   }
 
   if (!token) {
-    return res.status(401).json({ message: 'Not authorized, no token' });
+    return res.status(401).json({ 
+      success: false, 
+      message: 'Not authorized, no token' 
+    });
   }
 };
 
 export const admin = (req, res, next) => {
-  if (req.user && req.user.role === 'Admin') {
-    next();
+  const userRole = String(req.user?.role || '').toLowerCase();
+  if (userRole === 'admin') {
+    return next();
   } else {
-    res.status(403).json({ message: 'Not authorized as an admin' });
+    return res.status(403).json({ 
+      success: false, 
+      message: 'Not authorized as an admin' 
+    });
   }
 };
 
-export const authorizeRoles = (...roles) => {
+/**
+ * Role-based authorization middleware
+ * Usage: restrictTo("admin", "doctor", "billing")
+ */
+export const restrictTo = (...roles) => {
   return (req, res, next) => {
-    if (!roles.includes(req.user?.role)) {
+    const userRole = req.user?.role ? String(req.user.role).toLowerCase() : "";
+    const allowedRoles = roles.map((r) => String(r).toLowerCase());
+
+    if (!allowedRoles.includes(userRole)) {
       return res.status(403).json({
-        message: `User role '${req.user?.role}' is not authorized to access this route`,
+        success: false,
+        message: `User role '${req.user?.role}' not authorized. Required: ${roles.join(", ")}`
       });
     }
     next();
   };
 };
+
+export const authorizeRoles = restrictTo;

@@ -8,7 +8,7 @@ import PatientDashboard from './pages/PatientDashboard';
 import DoctorPage from './pages/DoctorPage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import BillingPage from "./pages/BillingPage";
-import AdminDashboard from "./pages/AdminDashboard"; // 👈 Import AdminDashboard
+import AdminDashboard from "./pages/AdminDashboard";
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -24,10 +24,7 @@ export default function App() {
     }
   });
 
- 
   const [activeTab, setActiveTab] = useState('dashboard');
-
- 
   const isAdminRoute = window.location.pathname === '/admin';
 
   const handleLoginSuccess = (userData) => {
@@ -37,11 +34,11 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('role');
     setUser(null);
-    window.location.pathname = '/'; 
+    window.location.pathname = '/';
   };
 
- 
   if (!user) {
     if (isAdminRoute) {
       return (
@@ -50,35 +47,25 @@ export default function App() {
         </div>
       );
     }
-
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
-
   const renderContent = () => {
-    if (activeTab === 'dashboard' && user.role === 'Admin') {
-      return <AdminDashboard user={user} />;
+    const userRole = (user?.role || '').toLowerCase();
+
+    if (activeTab === 'dashboard') {
+      if (userRole === 'admin') return <AdminDashboard user={user} />;
+      if (userRole === 'doctor') return <PatientPage user={user} />;
+      return <PatientDashboard user={user} />;
     }
 
-    if (activeTab === 'appointments') {
-      return <AppointmentsPage user={user} />;
-    }
+    if (activeTab === 'appointments') return <AppointmentsPage user={user} />;
+    if (activeTab === 'patients') return <PatientPage user={user} />;
+    if (activeTab === 'doctors') return <DoctorPage user={user} />;
+    if (activeTab === 'billing') return <BillingPage user={user} />;
 
-    if (activeTab === 'patients') {
-      return <PatientPage user={user} />;
-    }
-
-    if (activeTab === 'doctors') {
-      return <DoctorPage user={user} />;
-    }
-
-    if (activeTab === 'billing') {
-      return <BillingPage user={user} />;
-    }
-
-  
-    if (user.role === 'Admin') return <AdminDashboard user={user} />; // 👈 Default for Admin is Dashboard!
-    if (user.role === 'Doctor') return <PatientPage user={user} />;
+    if (userRole === 'admin') return <AdminDashboard user={user} />;
+    if (userRole === 'doctor') return <PatientPage user={user} />;
     return <PatientDashboard user={user} />;
   };
 
@@ -90,9 +77,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
       />
-
       <main className="flex-grow">{renderContent()}</main>
-
       <Footer />
     </div>
   );
