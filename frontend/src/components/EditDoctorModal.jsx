@@ -8,6 +8,7 @@ export default function EditDoctorModal({ isOpen, onClose, doctor, onDoctorUpdat
     contact: '',
     email: '',
     availability: '',
+    consultationFee: 100,
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -23,6 +24,7 @@ useEffect(() => {
         availability: Array.isArray(doctor.availability)
           ? doctor.availability.join(', ')
           : doctor.availability || '',
+        consultationFee: doctor.consultationFee ?? 100,
       });
     }
   }, [doctor]);
@@ -76,7 +78,7 @@ useEffect(() => {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl shadow-lg max-w-md w-full p-6">
+      <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-bold text-gray-900">Edit Doctor Profile</h2>
           <button
@@ -88,7 +90,7 @@ useEffect(() => {
         </div>
 
         {error && (
-          <div className="mb-4 p-3 bg-red-50 border-l-4 border-red-500 text-red-700 text-xs">
+          <div className="mb-4 p-3 bg-rose-50 border-l-4 border-rose-500 text-rose-700 text-xs">
             {error}
           </div>
         )}
@@ -174,6 +176,21 @@ useEffect(() => {
               value={formData.availability}
               onChange={handleChange}
               placeholder="e.g. Mon-Fri: 9:00 AM - 5:00 PM"
+              className="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 mb-1">
+              Consultation Fee ($)
+            </label>
+            <input
+              type="number"
+              name="consultationFee"
+              min="0"
+              step="1"
+              value={formData.consultationFee}
+              onChange={handleChange}
               className="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>

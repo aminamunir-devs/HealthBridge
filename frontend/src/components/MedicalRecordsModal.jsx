@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import Spinner from './Spinner';
 
 export default function MedicalRecordsModal({ isOpen, onClose, patientId, patientName }) {
   const [records, setRecords] = useState([]);
@@ -45,7 +46,7 @@ export default function MedicalRecordsModal({ isOpen, onClose, patientId, patien
 
         <div className="overflow-y-auto flex-grow my-4 space-y-4">
           {loading ? (
-            <p className="text-center py-8 text-gray-500 text-sm">Loading records...</p>
+            <Spinner label="Loading records..." size="sm" />
           ) : records.length === 0 ? (
             <p className="text-center py-8 text-gray-500 text-sm">No medical records found.</p>
           ) : (

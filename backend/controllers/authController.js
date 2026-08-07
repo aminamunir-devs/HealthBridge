@@ -1,102 +1,87 @@
 import User from "../models/User.js";
-import Patient from "../models/Patient.js";
-import Doctor from "../models/Doctor.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
-const generateToken = (id, role) => {
-  return jwt.sign({ id, role }, process.env.JWT_SECRET, { expiresIn: "30d" });
-};
+const MIN_PASSWORD_LENGTH = 8;
+
+const generateToken = (id, role) =>
+  jwt.sign({ id, role }, process.env.JWT_SECRET, {
+    
+    expiresIn: process.env.JWT_EXPIRE || "7d",
+  });
+
 
 export const registerUserByAdmin = async (req, res) => {
   try {
-    const { 
-      name, 
-      email, 
-      password, 
-      role, 
-      contact, 
-      gender, 
-      age, 
-      medicalHistory, 
-      assignedDoctor,
-      specialization,
-      department
-    } = req.body;
+    const { name, email, password, role } = req.body;
 
-    if (!name || !email || !password || !role) {
-      return res.status(400).json({ message: "Enter all required fields" });
+    if (!name || !email || !password) {
+      return res.status(400).json({ message: "Name, email and password are required" });
     }
 
-    const userExists = await User.findOne({ email });
+    if (role && role !== "Admin") {
+      return res.status(400).json({
+        message: `Use POST /api/${role.toLowerCase()}s to create a ${role}, so the profile is created too.`,
+      });
+    }
+
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      });
+    }
+
+    const userExists = await User.findOne({ email: email.toLowerCase() });
     if (userExists) {
-      return res.status(400).json({ message: "User already exists with this email" });
+      return res.status(409).json({ message: "User already exists with this email" });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    
     const newUser = await User.create({
       name,
       email,
-      password: hashedPassword,
-      role,
-      contact,
-      gender,
-      age,
+      password: await bcrypt.hash(password, 10),
+      role: "Admin",
     });
 
     
-    if (role === "Patient") {
-      await Patient.create({
-        user: newUser._id,
-        name,
-        email,
-        age: Number(age) || 0,
-        gender: gender || "Male",
-        contact: contact || "",
-        medicalHistory: medicalHistory || "",
-        assignedDoctor: assignedDoctor || null,
-      });
-    }
-
-    // 3. If Doctor, also add to 'doctors' collection
-    if (role === "Doctor") {
-      await Doctor.create({
-        user: newUser._id,
-        name,
-        email,
-        contact: contact || "",
-        specialization: specialization || "General Medicine",
-        department: department || "General",
-      });
-    }
-
     return res.status(201).json({
       success: true,
-      data: newUser,
+      data: {
+        _id: newUser._id,
+        name: newUser.name,
+        email: newUser.email,
+        role: newUser.role,
+      },
     });
   } catch (error) {
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message });
+    }
     return res.status(500).json({ message: `Server error: ${error.message}` });
   }
 };
 
+
 export const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
+
     if (!email || !password) {
       return res.status(400).json({ message: "Enter all required fields" });
     }
-    const user = await User.findOne({ email });
 
-    if (!user) {
-      return res.status(401).json({ message: "Invalid email or Password" });
-    }
-    const isPasswordMatch = await bcrypt.compare(password, user.password);
+    
+    const user = await User.findOne({ email: email.toLowerCase() }).select("+password");
 
-    if (!isPasswordMatch) {
+
+    const hashToCheck = user?.password || "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvaliduu";
+    const isPasswordMatch = await bcrypt.compare(password, hashToCheck);
+
+    if (!user || !isPasswordMatch) {
+     
       return res.status(401).json({ message: "Invalid email or password" });
     }
+
     res.status(200).json({
       _id: user._id,
       name: user.name,
@@ -109,9 +94,16 @@ export const loginUser = async (req, res) => {
   }
 };
 
-export const getMe = (req, res) => {
+
+export const getMe = async (req, res) => {
   try {
-    res.status(200).json(req.user);
+    const user = await User.findById(req.user._id).select("name email role createdAt");
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    res.status(200).json({ success: true, data: user });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }

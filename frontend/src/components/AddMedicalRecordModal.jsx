@@ -25,8 +25,21 @@ export default function AddMedicalRecordModal({ isOpen, onClose, appointment, on
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
+
+    // Blank rows are ignored, but a medicine with a name must have all three
+    // fields or the server rejects the whole record.
+    const filledMedicines = medicines.filter((m) => m.name.trim() !== '');
+    const incomplete = filledMedicines.find(
+      (m) => !m.dosage.trim() || !m.duration.trim()
+    );
+
+    if (incomplete) {
+      setError(`Please add a dosage and duration for "${incomplete.name}".`);
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const token = localStorage.getItem('token');
@@ -36,7 +49,7 @@ export default function AddMedicalRecordModal({ isOpen, onClose, appointment, on
         doctorId: appointment.doctor?._id || appointment.doctor,
         diagnosis,
         notes,
-        prescribedMedicines: medicines.filter((m) => m.name.trim() !== ''),
+        prescribedMedicines: filledMedicines,
       };
 
       const response = await fetch('/api/medical-records', {
@@ -80,7 +93,7 @@ export default function AddMedicalRecordModal({ isOpen, onClose, appointment, on
         </div>
 
         {error && (
-          <div className="mb-4 p-3 bg-red-50 border-l-4 border-red-500 text-red-700 text-xs rounded">
+          <div className="mb-4 p-3 bg-rose-50 border-l-4 border-rose-500 text-rose-700 text-xs rounded">
             {error}
           </div>
         )}
@@ -137,7 +150,7 @@ export default function AddMedicalRecordModal({ isOpen, onClose, appointment, on
                   <button
                     type="button"
                     onClick={() => removeMedicineRow(index)}
-                    className="text-red-500 hover:text-red-700 text-xs font-bold px-1"
+                    className="text-rose-500 hover:text-rose-700 text-xs font-bold px-1"
                   >
                     ✕
                   </button>

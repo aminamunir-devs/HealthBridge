@@ -1,11 +1,23 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import PatientList from "../components/PatientList";
 import PatientFormModal from "../components/PatientFormModal";
 import DeleteModal from "../components/DeleteModal";
+import Pagination from "../components/Pagination";
+import useDebounce from "../hooks/useDebounce";
+import Alert from '../components/Alert';
 
 export default function PatientPage({ user }) {
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const [showFormModal, setShowFormModal] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
@@ -13,7 +25,7 @@ export default function PatientPage({ user }) {
   const initialFormState = {
     _id: "",
     name: "",
-    email: "", 
+    email: "",
     password: "",
     age: "",
     gender: "Male",
@@ -24,51 +36,29 @@ export default function PatientPage({ user }) {
 
   const [formData, setFormData] = useState(initialFormState);
 
-  useEffect(() => {
-    let isMounted = true;
+  // `search` updates on every key press so the input stays responsive.
+  // `debouncedSearch` only changes once typing stops, and that is what we
+  // actually send to the server.
+  const debouncedSearch = useDebounce(search);
 
-    const fetchPatients = async () => {
-      try {
-        const token = localStorage.getItem("token");
-        const url = search
-          ? `/api/patients?search=${encodeURIComponent(search)}`
-          : "/api/patients";
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    setPage(1);
+  };
 
-        const response = await fetch(url, {
-          method: "GET",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        const result = await response.json();
-
-        if (isMounted && result.success) {
-          setPatients(result.data);
-        } else if (isMounted && Array.isArray(result)) {
-          setPatients(result);
-        }
-      } catch (err) {
-        console.error("Failed to load patients:", err);
-      }
-    };
-
-    fetchPatients();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [search]);
-
-  const refreshPatients = async () => {
+  const fetchPatients = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
       const token = localStorage.getItem("token");
-      const url = search
-        ? `/api/patients?search=${encodeURIComponent(search)}`
-        : "/api/patients";
 
-      const response = await fetch(url, {
+      // Build query string with search, page, and limit
+      const queryParams = new URLSearchParams();
+      if (debouncedSearch) queryParams.append("search", debouncedSearch);
+      queryParams.append("page", page);
+      queryParams.append("limit", 10);
+
+      const response = await fetch(`/api/patients?${queryParams.toString()}`, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -76,16 +66,36 @@ export default function PatientPage({ user }) {
         },
       });
 
+      if (!response.ok) throw new Error("Failed to fetch patients");
+
       const result = await response.json();
 
       if (result.success) {
-        setPatients(result.data);
+        setPatients(result.data || []);
+        if (result.pagination) {
+          setPagination(result.pagination);
+        }
       } else if (Array.isArray(result)) {
+        // Fallback for array response
         setPatients(result);
+      } else {
+        setError(result.message || "Failed to load patients");
       }
     } catch (err) {
       console.error("Failed to load patients:", err);
+      setError("Unable to connect to server. Please try again.");
+    } finally {
+      setLoading(false);
     }
+  }, [debouncedSearch, page]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchPatients();
+  }, [fetchPatients]);
+
+  const refreshPatients = () => {
+    fetchPatients();
   };
 
   const handleOpenAdd = () => {
@@ -96,7 +106,7 @@ export default function PatientPage({ user }) {
   const handleOpenEdit = (patient) => {
     setFormData({
       _id: patient._id,
-      name: patient.name,
+      name: patient.name || "",
       email: patient.email || "",
       password: "",
       age: patient.age || "",
@@ -118,16 +128,16 @@ export default function PatientPage({ user }) {
     const token = localStorage.getItem("token");
     const isEdit = Boolean(formData._id);
 
-    const url = isEdit ? `/api/patients/${formData._id}` : "/api/auth/register";
+    // The patient module owns patient creation now — /api/patients builds the
+    // User login and the Patient profile together.
+    const url = isEdit ? `/api/patients/${formData._id}` : "/api/patients";
     const method = isEdit ? "PUT" : "POST";
 
-    const payload = isEdit
-      ? { ...formData }
-      : { ...formData, role: "Patient" };
+    const payload = { ...formData };
+    delete payload._id;
 
-    if (!isEdit) {
-      delete payload._id;
-    }
+    // Passwords are only set at registration, never blanked out on edit.
+    if (isEdit) delete payload.password;
 
     try {
       const res = await fetch(url, {
@@ -149,6 +159,7 @@ export default function PatientPage({ user }) {
       }
     } catch (err) {
       console.error("Save error:", err);
+      alert("Error saving patient information.");
     }
   };
 
@@ -175,25 +186,52 @@ export default function PatientPage({ user }) {
       }
     } catch (err) {
       console.error("Delete error:", err);
+      alert("Error deleting patient record.");
     }
   };
 
-  // Gate patient registration action to Admins only
-  const canAddPatient = user?.role === "Admin";
+  const canAddPatient = user?.role?.toLowerCase() === "admin";
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 sm:p-8">
-      <div className="max-w-6xl mx-auto">
-        <PatientList
-          patients={patients}
-          search={search}
-          setSearch={setSearch}
-          onEdit={handleOpenEdit}
-          onDelete={(id) => setDeleteId(id)}
-          onAddNew={canAddPatient ? handleOpenAdd : null}
-          user={user}
+    <div className="min-h-screen bg-gray-50/50 py-6 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto space-y-6">
+        
+        {/* Header Banner */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-5">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">
+              Patient Management
+            </h1>
+            <p className="text-sm text-gray-500 mt-1">
+              Manage patient profiles, assigned doctors, and medical history.
+            </p>
+          </div>
+        </div>
+
+        {/* Error Alert */}
+        {error && <Alert type="error">{error}</Alert>}
+
+        {/* Main List Component Wrapper */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+          <PatientList
+            patients={patients}
+            search={search}
+            setSearch={handleSearchChange}
+            onEdit={handleOpenEdit}
+            onDelete={(id) => setDeleteId(id)}
+            onAddNew={canAddPatient ? handleOpenAdd : null}
+            user={user}
+            loading={loading}
+          />
+        </div>
+
+        {/* Pagination Controls */}
+        <Pagination
+          pagination={pagination}
+          onPageChange={(newPage) => setPage(newPage)}
         />
 
+        {/* Form Modal (Add / Edit) */}
         <PatientFormModal
           show={showFormModal}
           onClose={() => setShowFormModal(false)}
@@ -202,6 +240,7 @@ export default function PatientPage({ user }) {
           onSubmit={handleSubmit}
         />
 
+        {/* Delete Confirmation Modal */}
         <DeleteModal
           isOpen={Boolean(deleteId)}
           onClose={() => setDeleteId(null)}

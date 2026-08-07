@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import Login from './pages/Login';
@@ -8,6 +8,7 @@ import PatientDashboard from './pages/PatientDashboard';
 import DoctorPage from './pages/DoctorPage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import BillingPage from "./pages/BillingPage";
+import AdminDashboard from "./pages/AdminDashboard";
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -23,26 +24,53 @@ export default function App() {
     }
   });
 
-  // State to handle tab/page navigation
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const getTabFromPath = () => {
+    const path = window.location.pathname.replace('/', '').toLowerCase();
+    return path || 'dashboard';
+  };
 
-  // Check if current URL is '/admin'
+  const [activeTab, setActiveTab] = useState(getTabFromPath);
   const isAdminRoute = window.location.pathname === '/admin';
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveTab(getTabFromPath());
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    const newPath = tab === 'dashboard' ? '/' : `/${tab}`;
+    if (window.location.pathname !== newPath) {
+      window.history.pushState({}, '', newPath);
+    }
+  };
 
   const handleLoginSuccess = (userData) => {
     setUser(userData);
+    const role = userData?.role?.toLowerCase();
+    
+    if (role === 'admin') {
+      handleTabChange('admin');
+    } else if (role === 'doctor') {
+      handleTabChange('appointments');
+    } else {
+      handleTabChange('dashboard');
+    }
   };
 
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('role');
     setUser(null);
-    window.location.pathname = '/'; // Reset path on logout
+    window.location.pathname = '/';
   };
 
-  // 1. Unauthenticated Views
   if (!user) {
-    // Admin login ONLY if accessed directly via http://localhost:5173/admin
     if (isAdminRoute) {
       return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-between">
@@ -50,47 +78,46 @@ export default function App() {
         </div>
       );
     }
-
-    // Standard Login for Doctors & Patients (No Admin link!)
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
-  // Helper to render active view based on tab and user role
   const renderContent = () => {
-    if (activeTab === 'appointments') {
+    const userRole = (user?.role || '').toLowerCase();
+
+    // 1. Explicit Tab Routes
+    if (activeTab === 'appointments' || activeTab === 'patient-appointments') {
       return <AppointmentsPage user={user} />;
     }
-
     if (activeTab === 'patients') {
       return <PatientPage user={user} />;
     }
-
     if (activeTab === 'doctors') {
       return <DoctorPage user={user} />;
     }
-
     if (activeTab === 'billing') {
       return <BillingPage user={user} />;
     }
 
-    // Default views by role
-    if (user.role === 'Admin') return <DoctorPage user={user} />;
-    if (user.role === 'Doctor') return <PatientPage user={user} />;
+    // 2. Default Dashboard routes based on User Role
+    if (userRole === 'admin') {
+      return <AdminDashboard user={user} />;
+    }
+    if (userRole === 'doctor') {
+      return <AppointmentsPage user={user} />;
+    }
+    
     return <PatientDashboard user={user} />;
   };
 
-  // 2. Authenticated Views
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 text-gray-800">
       <Header
         user={user}
         onLogout={handleLogout}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
       />
-
       <main className="flex-grow">{renderContent()}</main>
-
       <Footer />
     </div>
   );

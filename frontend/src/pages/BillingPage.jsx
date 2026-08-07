@@ -1,294 +1,349 @@
 import { useState, useEffect, useCallback } from "react";
+import Pagination from "../components/Pagination";
 import PrintableInvoiceModal from "../components/PrintableInvoiceModal";
+import RecordPaymentModal from "../components/RecordPaymentModal";
+import BillingReports from "../components/BillingReports";
+import useDebounce from "../hooks/useDebounce";
+import Spinner from "../components/Spinner";
+import Alert from "../components/Alert";
 
-const BillingPage = ({ user }) => {
+const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+
+// Colour per payment status
+const STATUS_STYLES = {
+  paid: "bg-green-100 text-green-700",
+  partially_paid: "bg-blue-100 text-blue-700",
+  pending: "bg-amber-100 text-amber-700",
+  overdue: "bg-orange-100 text-orange-700",
+  failed: "bg-rose-100 text-rose-700",
+  refunded: "bg-purple-100 text-purple-700",
+  cancelled: "bg-gray-100 text-gray-600",
+};
+
+const STATUS_OPTIONS = [
+  "pending",
+  "partially_paid",
+  "paid",
+  "overdue",
+  "failed",
+  "refunded",
+  "cancelled",
+];
+
+export default function BillingPage({ user }) {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  // Search & Filter State
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("ALL");
+  // Stripe sends the user back to /billing?payment=success once they've paid.
+  // Reading it here rather than in an effect avoids an extra render.
+  const [notice] = useState(() => {
+    const payment = new URLSearchParams(window.location.search).get("payment");
+    if (payment === "success") {
+      return "Payment successful. Your invoice will update in a moment.";
+    }
+    if (payment === "cancelled") {
+      return "Payment cancelled. Nothing has been charged.";
+    }
+    return "";
+  });
 
-  // Payment Modal State
-  const [isPayModalOpen, setIsPayModalOpen] = useState(false);
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
-  const [paymentMethod, setPaymentMethod] = useState("Credit Card");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  });
 
-  // Printable Invoice Modal State
-  const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState(null);
+  const [viewingInvoice, setViewingInvoice] = useState(null);
+  const [payingInvoice, setPayingInvoice] = useState(null);
+  const [showReports, setShowReports] = useState(false);
 
-  const getToken = () => localStorage.getItem("token");
+  const debouncedSearch = useDebounce(search);
 
-  const userRole = (user?.role || localStorage.getItem("role") || "").toLowerCase();
-  const isAdminOrDoctor = userRole === "admin" || userRole === "administrator" || userRole.includes("doctor");
+  const role = (user?.role || "").toLowerCase();
+  const isAdmin = role === "admin";
+  const isPatient = role === "patient";
 
-  // Reusable refetch function (e.g., after payments)
-  const fetchInvoices = useCallback(async (isRefresh = false) => {
+  const fetchInvoices = useCallback(async () => {
+    setLoading(true);
     try {
-      if (isRefresh) setLoading(true);
-      const token = getToken();
-      const response = await fetch("/api/invoices", {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      const data = await response.json();
-      if (data.success) {
-        setInvoices(data.data || []);
+      const token = localStorage.getItem("token");
+      if (!token) {
+        setError("Please log in to view invoices.");
+        return;
       }
-    } catch (error) {
-      console.error("Error fetching invoices:", error);
+
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.append("search", debouncedSearch);
+      if (status) params.append("status", status);
+      params.append("page", page);
+      params.append("limit", 10);
+
+      const res = await fetch(`/api/invoices?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!res.ok) throw new Error(`Failed to load invoices (${res.status})`);
+
+      const data = await res.json();
+      setInvoices(data.data || []);
+      if (data.pagination) setPagination(data.pagination);
+      setError("");
+    } catch (err) {
+      console.error("BillingPage fetch error:", err);
+      setError(err.message || "Failed to load invoices.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [debouncedSearch, status, page]);
 
-  // Fetch on mount cleanly without triggering synchronous setState
   useEffect(() => {
-    let isMounted = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchInvoices();
+  }, [fetchInvoices]);
 
-    const loadInitialData = async () => {
-      try {
-        const token = getToken();
-        const response = await fetch("/api/invoices", {
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        const data = await response.json();
-        if (isMounted && data.success) {
-          setInvoices(data.data || []);
-        }
-      } catch (error) {
-        console.error("Error fetching invoices:", error);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    loadInitialData();
-
-    return () => {
-      isMounted = false;
-    };
+  // Take the ?payment=... flag out of the address bar so a refresh doesn't
+  // show the same message again.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("payment")) {
+      window.history.replaceState({}, "", "/billing");
+    }
   }, []);
 
-  const handleConfirmPayment = async () => {
-    if (!selectedInvoiceId) return;
+  const handlePayOnline = async (invoice) => {
     try {
-      const token = getToken();
-      const response = await fetch(`/api/invoices/${selectedInvoiceId}/pay`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ paymentMethod }),
+      const token = localStorage.getItem("token");
+      const res = await fetch(`/api/invoices/${invoice._id}/checkout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
       });
 
-      const data = await response.json();
-      if (response.ok && data.success) {
-        setIsPayModalOpen(false);
-        setSelectedInvoiceId(null);
-        fetchInvoices(true);
-      } else {
-        alert(data.message || "Failed to mark invoice as paid");
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.message || "Could not start checkout");
       }
-    } catch (error) {
-      console.error("Payment error:", error);
+
+      // Hand over to Stripe's hosted page — no card details touch our app.
+      window.location.assign(data.url);
+    } catch (err) {
+      console.error("Checkout error:", err);
+      alert(err.message || "Could not start payment.");
     }
   };
 
-  const filteredInvoices = invoices.filter((inv) => {
-    const patientName =
-      typeof inv.patient === "object" && inv.patient?.name
-        ? inv.patient.name
-        : typeof inv.patient === "string"
-        ? inv.patient
-        : "";
+  const handleCancel = async (invoice) => {
+    if (!window.confirm(`Cancel invoice ${invoice.invoiceNumber}?`)) return;
 
-    const searchLower = searchTerm.trim().toLowerCase();
-    const matchesPatient =
-      searchLower === "" ? true : patientName.toLowerCase().includes(searchLower);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`/api/invoices/${invoice._id}/cancel`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
-    const matchesStatus =
-      statusFilter === "ALL" ||
-      (inv.status && inv.status.toLowerCase() === statusFilter.toLowerCase());
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Could not cancel invoice");
 
-    return matchesPatient && matchesStatus;
-  });
-
-  const totalInvoices = invoices.length;
-  const paidInvoices = invoices.filter((i) => i.status === "paid").length;
-  const pendingInvoices = invoices.filter((i) => i.status !== "paid").length;
-  const collectedRevenue = invoices
-    .filter((i) => i.status === "paid")
-    .reduce((sum, i) => sum + Number(i.amount || 0), 0);
+      fetchInvoices();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
 
   return (
-    <div style={{ padding: "24px", maxWidth: "1200px", margin: "0 auto" }}>
-      <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-        <h2>Billing & Invoices</h2>
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-5">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Billing & Invoices</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            {isPatient
+              ? "View, download and pay your invoices."
+              : "Manage invoices, record payments and track revenue."}
+          </p>
+        </div>
+
+        {isAdmin && (
+          <div className="flex bg-gray-100 p-1 rounded-lg">
+            <button
+              onClick={() => setShowReports(false)}
+              className={`px-4 py-1.5 text-sm font-semibold rounded-md transition cursor-pointer ${
+                !showReports ? "bg-white text-blue-600 shadow-sm" : "text-gray-500"
+              }`}
+            >
+              Invoices
+            </button>
+            <button
+              onClick={() => setShowReports(true)}
+              className={`px-4 py-1.5 text-sm font-semibold rounded-md transition cursor-pointer ${
+                showReports ? "bg-white text-blue-600 shadow-sm" : "text-gray-500"
+              }`}
+            >
+              Reports
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="no-print" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "16px", marginBottom: "24px" }}>
-        <div style={cardStyle}>
-          <small>TOTAL INVOICES</small>
-          <h3>{totalInvoices}</h3>
-        </div>
-        <div style={cardStyle}>
-          <small>PAID INVOICES</small>
-          <h3 style={{ color: "#16a34a" }}>{paidInvoices}</h3>
-        </div>
-        <div style={cardStyle}>
-          <small>PENDING INVOICES</small>
-          <h3 style={{ color: "#d97706" }}>{pendingInvoices}</h3>
-        </div>
-        <div style={cardStyle}>
-          <small>COLLECTED REVENUE</small>
-          <h3 style={{ color: "#2563eb" }}>${collectedRevenue.toFixed(2)}</h3>
-        </div>
-      </div>
+      {showReports && isAdmin ? (
+        <BillingReports />
+      ) : (
+        <>
+      {notice && (
+        <Alert type="info">{notice}</Alert>
+      )}
 
-      <div className="no-print" style={{ display: "flex", gap: "12px", marginBottom: "16px" }}>
+      {error && (
+        <Alert type="error">{error}</Alert>
+      )}
+
+      {/* Search and filter */}
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-4 rounded-xl border border-gray-200">
         <input
           type="text"
-          placeholder="🔍 Search by Patient Name..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          style={{ ...inputStyle, flex: 1 }}
+          placeholder="Search by invoice number, patient or doctor..."
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          className="flex-1 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
+
         <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          style={{ ...inputStyle, width: "160px" }}
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value);
+            setPage(1);
+          }}
+          className="sm:w-52 px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
-          <option value="ALL">All Statuses</option>
-          <option value="PAID">Paid Only</option>
-          <option value="PENDING">Pending Only</option>
+          <option value="">All Statuses</option>
+          {STATUS_OPTIONS.map((option) => (
+            <option key={option} value={option}>
+              {option.replace("_", " ")}
+            </option>
+          ))}
         </select>
       </div>
 
-      <div className="no-print" style={tableContainerStyle}>
-        <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-          <thead>
-            <tr style={{ borderBottom: "1px solid #e5e7eb", backgroundColor: "#f9fafb" }}>
-              <th style={cellStyle}>INVOICE ID</th>
-              <th style={cellStyle}>PATIENT</th>
-              <th style={cellStyle}>DOCTOR</th>
-              <th style={cellStyle}>METHOD</th>
-              <th style={cellStyle}>AMOUNT</th>
-              <th style={cellStyle}>STATUS</th>
-              <th style={cellStyle}>ACTIONS</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan="7" style={{ padding: "24px", textAlign: "center", color: "#6b7280" }}>
-                  Loading invoices...
-                </td>
-              </tr>
-            ) : filteredInvoices.length === 0 ? (
-              <tr>
-                <td colSpan="7" style={{ padding: "24px", textAlign: "center", color: "#6b7280" }}>
-                  No invoices match your search criteria.
-                </td>
-              </tr>
-            ) : (
-              filteredInvoices.map((inv) => (
-                <tr key={inv._id} style={{ borderBottom: "1px solid #f3f4f6" }}>
-                  <td style={cellStyle}>#{inv._id?.substring(0, 8).toUpperCase()}</td>
-                  <td style={cellStyle}>{typeof inv.patient === "object" ? inv.patient?.name : inv.patient || "N/A"}</td>
-                  <td style={cellStyle}>{typeof inv.doctor === "object" ? inv.doctor?.name : inv.doctor || "N/A"}</td>
-                  <td style={cellStyle}>{inv.paymentMethod || "Unpaid"}</td>
-                  <td style={cellStyle}>${Number(inv.amount || 0).toFixed(2)}</td>
-                  <td style={cellStyle}>
-                    <span style={inv.status === "paid" ? paidBadge : pendingBadge}>
-                      {inv.status?.toUpperCase() || "PENDING"}
-                    </span>
-                  </td>
-                  <td style={{ ...cellStyle, display: "flex", gap: "8px" }}>
-                    {inv.status !== "paid" && isAdminOrDoctor && (
-                      <button
-                        onClick={() => {
-                          setSelectedInvoiceId(inv._id);
-                          setIsPayModalOpen(true);
-                        }}
-                        style={payButtonStyle}
-                      >
-                        Mark Paid
-                      </button>
-                    )}
-                    <button
-                      onClick={() => setSelectedInvoiceForPrint(inv)}
-                      style={printButtonStyle}
-                    >
-                      📄 View/Print
-                    </button>
-                  </td>
+      {/* Invoice table */}
+      {loading ? (
+        <Spinner label="Loading invoices..." />
+      ) : invoices.length === 0 ? (
+        <div className="p-12 text-center bg-white rounded-xl border border-gray-200 text-gray-400">
+          No invoices found.
+        </div>
+      ) : (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left min-w-[760px]">
+              <thead>
+                <tr className="bg-gray-50 text-gray-500 text-xs uppercase font-semibold border-b border-gray-200">
+                  <th className="p-4">Invoice #</th>
+                  {!isPatient && <th className="p-4">Patient</th>}
+                  <th className="p-4">Date</th>
+                  <th className="p-4 text-right">Total</th>
+                  <th className="p-4 text-right">Balance</th>
+                  <th className="p-4">Status</th>
+                  <th className="p-4 text-right">Actions</th>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-sm">
+                {invoices.map((inv) => (
+                  <tr key={inv._id} className="hover:bg-gray-50">
+                    <td className="p-4 font-mono font-medium text-gray-800">
+                      {inv.invoiceNumber}
+                    </td>
+                    {!isPatient && (
+                      <td className="p-4 text-gray-700">{inv.patient?.name || "-"}</td>
+                    )}
+                    <td className="p-4 text-gray-500">
+                      {new Date(inv.invoiceDate || inv.createdAt).toLocaleDateString()}
+                    </td>
+                    <td className="p-4 text-right font-semibold text-gray-900">
+                      {money(inv.grandTotal)}
+                    </td>
+                    <td className="p-4 text-right text-gray-700">
+                      {money(inv.balanceDue)}
+                    </td>
+                    <td className="p-4">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                          STATUS_STYLES[inv.status] || STATUS_STYLES.pending
+                        }`}
+                      >
+                        {String(inv.status).replace("_", " ")}
+                      </span>
+                    </td>
+                    <td className="p-4 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        onClick={() => setViewingInvoice(inv)}
+                        className="px-2.5 py-1 text-xs font-semibold bg-gray-100 text-gray-700 border border-gray-300 rounded hover:bg-gray-200 cursor-pointer"
+                      >
+                        View
+                      </button>
 
-      {isPayModalOpen && (
-        <div style={modalOverlayStyle}>
-          <div style={modalContentStyle}>
-            <h3 style={{ marginTop: 0, marginBottom: "16px" }}>Process Payment</h3>
-            <p style={{ color: "#4b5563", fontSize: "14px", marginBottom: "20px" }}>
-              Select payment method to complete invoice:
-            </p>
+                      {inv.balanceDue > 0 &&
+                        !["cancelled", "refunded"].includes(inv.status) && (
+                          <button
+                            onClick={() => handlePayOnline(inv)}
+                            className="px-2.5 py-1 text-xs font-semibold bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer"
+                          >
+                            Pay Online
+                          </button>
+                        )}
 
-            <select
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-              style={selectStyle}
-            >
-              <option value="Credit Card">💳 Credit Card</option>
-              <option value="Insurance">🛡️ Insurance</option>
-              <option value="Cash">💵 Cash</option>
-              <option value="Bank Transfer">🏦 Bank Transfer</option>
-            </select>
+                      {isAdmin && inv.balanceDue > 0 && (
+                        <button
+                          onClick={() => setPayingInvoice(inv)}
+                          className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                        >
+                          Record
+                        </button>
+                      )}
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
-              <button onClick={() => setIsPayModalOpen(false)} style={cancelButtonStyle}>
-                Cancel
-              </button>
-              <button onClick={handleConfirmPayment} style={confirmButtonStyle}>
-                Confirm Payment
-              </button>
-            </div>
+                      {isAdmin && inv.amountPaid === 0 && inv.status !== "cancelled" && (
+                        <button
+                          onClick={() => handleCancel(inv)}
+                          className="px-2.5 py-1 text-xs font-semibold bg-rose-50 text-rose-600 border border-rose-200 rounded hover:bg-rose-100 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {selectedInvoiceForPrint && (
+      <Pagination pagination={pagination} onPageChange={setPage} />
+        </>
+      )}
+
+      {viewingInvoice && (
         <PrintableInvoiceModal
-          invoice={selectedInvoiceForPrint}
-          onClose={() => setSelectedInvoiceForPrint(null)}
+          invoice={viewingInvoice}
+          onClose={() => setViewingInvoice(null)}
+        />
+      )}
+
+      {payingInvoice && (
+        <RecordPaymentModal
+          invoice={payingInvoice}
+          onClose={() => setPayingInvoice(null)}
+          onRecorded={() => {
+            setPayingInvoice(null);
+            fetchInvoices();
+          }}
         />
       )}
     </div>
   );
-};
-
-const cardStyle = { background: "#fff", padding: "16px", borderRadius: "8px", border: "1px solid #e5e7eb" };
-const tableContainerStyle = { background: "#fff", borderRadius: "8px", border: "1px solid #e5e7eb", overflow: "hidden" };
-const cellStyle = { padding: "12px 16px", fontSize: "14px" };
-const inputStyle = { padding: "10px", borderRadius: "6px", border: "1px solid #d1d5db", fontSize: "14px", outline: "none" };
-const paidBadge = { background: "#dcfce7", color: "#15803d", padding: "4px 8px", borderRadius: "12px", fontSize: "12px", fontWeight: "bold" };
-const pendingBadge = { background: "#fef3c7", color: "#b45309", padding: "4px 8px", borderRadius: "12px", fontSize: "12px", fontWeight: "bold" };
-const payButtonStyle = { background: "#22c55e", color: "#fff", border: "none", padding: "6px 12px", borderRadius: "6px", cursor: "pointer", fontWeight: "500" };
-const printButtonStyle = { background: "#6b7280", color: "#fff", border: "none", padding: "6px 12px", borderRadius: "6px", cursor: "pointer", fontWeight: "500" };
-const modalOverlayStyle = { position: "fixed", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0, 0, 0, 0.5)", display: "flex", justifyContent: "center", alignItems: "center", zIndex: 1000 };
-const modalContentStyle = { background: "#fff", padding: "24px", borderRadius: "12px", width: "100%", maxWidth: "400px", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" };
-const selectStyle = { width: "100%", padding: "10px", borderRadius: "6px", border: "1px solid #d1d5db", fontSize: "14px", outline: "none" };
-const cancelButtonStyle = { padding: "8px 16px", borderRadius: "6px", border: "1px solid #d1d5db", background: "#fff", cursor: "pointer" };
-const confirmButtonStyle = { padding: "8px 16px", borderRadius: "6px", border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: "bold" };
-
-export default BillingPage;
+}
