@@ -3,43 +3,37 @@ import { useEffect, useState } from 'react';
 export default function PatientFormModal({ show, onClose, formData, setFormData, onSubmit }) {
   const [doctors, setDoctors] = useState([]);
 
-  // Fetch doctors list when modal opens
+  // Fetch the doctors list when the modal opens.
+  //
+  // This must come from /api/doctors, NOT /api/auth/doctors. That endpoint
+  // returns User accounts, and saving a User._id into Patient.assignedDoctor
+  // (declared ref: "Doctor") stores an id from the wrong collection — it
+  // saves without complaint but never populates.
   useEffect(() => {
     if (!show) return;
 
     const fetchDoctors = async () => {
       try {
         const token = localStorage.getItem("token");
-        const res = await fetch("/api/auth/doctors", {
+        const res = await fetch("/api/doctors?limit=100", {
           headers: { Authorization: `Bearer ${token}` },
         });
-        const result = await res.json();
 
-        if (result.success && result.data.length > 0) {
-          setDoctors(result.data);
-        } else {
-          const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
-          if (currentUser._id) {
-            setDoctors([
-              { _id: currentUser._id, name: currentUser.name || currentUser.email },
-            ]);
-            setFormData((prev) => ({ ...prev, assignedDoctor: currentUser._id }));
-          }
-        }
+        if (!res.ok) throw new Error("Could not load doctors");
+
+        const result = await res.json();
+        setDoctors(result.data || []);
       } catch (err) {
+        // Leave the list empty rather than inventing a doctor. The old code
+        // assigned the logged-in admin as the patient's doctor, which is
+        // simply wrong data.
         console.error("Failed to load doctors:", err);
-        const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
-        if (currentUser._id) {
-          setDoctors([
-            { _id: currentUser._id, name: currentUser.name || currentUser.email },
-          ]);
-          setFormData((prev) => ({ ...prev, assignedDoctor: currentUser._id }));
-        }
+        setDoctors([]);
       }
     };
 
     fetchDoctors();
-  }, [show, setFormData]);
+  }, [show]);
 
   if (!show) return null;
 

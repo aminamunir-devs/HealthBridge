@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import Login from './pages/Login';
@@ -24,11 +24,42 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const getTabFromPath = () => {
+    const path = window.location.pathname.replace('/', '').toLowerCase();
+    return path || 'dashboard';
+  };
+
+  const [activeTab, setActiveTab] = useState(getTabFromPath);
   const isAdminRoute = window.location.pathname === '/admin';
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveTab(getTabFromPath());
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    const newPath = tab === 'dashboard' ? '/' : `/${tab}`;
+    if (window.location.pathname !== newPath) {
+      window.history.pushState({}, '', newPath);
+    }
+  };
 
   const handleLoginSuccess = (userData) => {
     setUser(userData);
+    const role = userData?.role?.toLowerCase();
+    
+    if (role === 'admin') {
+      handleTabChange('admin');
+    } else if (role === 'doctor') {
+      handleTabChange('appointments');
+    } else {
+      handleTabChange('dashboard');
+    }
   };
 
   const handleLogout = () => {
@@ -53,19 +84,28 @@ export default function App() {
   const renderContent = () => {
     const userRole = (user?.role || '').toLowerCase();
 
-    if (activeTab === 'dashboard') {
-      if (userRole === 'admin') return <AdminDashboard user={user} />;
-      if (userRole === 'doctor') return <PatientPage user={user} />;
-      return <PatientDashboard user={user} />;
+    // 1. Explicit Tab Routes
+    if (activeTab === 'appointments' || activeTab === 'patient-appointments') {
+      return <AppointmentsPage user={user} />;
+    }
+    if (activeTab === 'patients') {
+      return <PatientPage user={user} />;
+    }
+    if (activeTab === 'doctors') {
+      return <DoctorPage user={user} />;
+    }
+    if (activeTab === 'billing') {
+      return <BillingPage user={user} />;
     }
 
-    if (activeTab === 'appointments') return <AppointmentsPage user={user} />;
-    if (activeTab === 'patients') return <PatientPage user={user} />;
-    if (activeTab === 'doctors') return <DoctorPage user={user} />;
-    if (activeTab === 'billing') return <BillingPage user={user} />;
-
-    if (userRole === 'admin') return <AdminDashboard user={user} />;
-    if (userRole === 'doctor') return <PatientPage user={user} />;
+    // 2. Default Dashboard routes based on User Role
+    if (userRole === 'admin') {
+      return <AdminDashboard user={user} />;
+    }
+    if (userRole === 'doctor') {
+      return <AppointmentsPage user={user} />;
+    }
+    
     return <PatientDashboard user={user} />;
   };
 
@@ -75,7 +115,7 @@ export default function App() {
         user={user}
         onLogout={handleLogout}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
       />
       <main className="flex-grow">{renderContent()}</main>
       <Footer />

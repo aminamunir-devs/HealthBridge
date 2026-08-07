@@ -1,81 +1,90 @@
+import mongoose from "mongoose";
 import Notification from "../models/Notification.js";
-import Patient from "../models/Patient.js";
-import Doctor from "../models/Doctor.js";
 
+const RECENT_LIMIT = 30;
+
+/**
+ * GET /api/notifications
+ * Recent notifications for the logged-in user, newest first.
+ */
 export const getUserNotifications = async (req, res) => {
   try {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    // The bell polls this endpoint, so never let a proxy or the browser
+    // serve a stale unread count.
+    res.setHeader("Cache-Control", "no-store");
 
-    if (!req.user || !req.user._id) {
-      return res.status(200).json({ success: true, data: [], unreadCount: 0 });
-    }
+    const recipient = req.user._id;
 
-    const userId = req.user._id;
-    const recipientIds = [userId];
+    // Independent queries, so run them together instead of one after the other.
+    const [notifications, unreadCount] = await Promise.all([
+      Notification.find({ recipient })
+        .sort({ createdAt: -1 })
+        .limit(RECENT_LIMIT)
+        .lean(),
+      Notification.countDocuments({ recipient, isRead: false }),
+    ]);
 
-    // Check if user is a Patient
-    try {
-      const patientDoc = await Patient.findOne({
-        $or: [{ user: userId }, { email: req.user.email }],
-      });
-      if (patientDoc?._id) recipientIds.push(patientDoc._id);
-    } catch (e) {}
-
-    // Check if user is a Doctor
-    try {
-      const doctorDoc = await Doctor.findOne({
-        $or: [{ user: userId }, { email: req.user.email }],
-      });
-      if (doctorDoc?._id) recipientIds.push(doctorDoc._id);
-    } catch (e) {}
-
-    // Find notifications matching ANY of these recipient IDs
-    const notifications = await Notification.find({ recipient: { $in: recipientIds } })
-      .sort({ createdAt: -1 })
-      .limit(30);
-
-    const unreadCount = await Notification.countDocuments({
-      recipient: { $in: recipientIds },
-      isRead: false,
-    });
-
-    return res.json({
-      success: true,
-      data: notifications || [],
-      unreadCount: unreadCount || 0,
-    });
+    return res.json({ success: true, data: notifications, unreadCount });
   } catch (error) {
     console.error("Error fetching notifications:", error);
-    return res.status(200).json({ success: true, data: [], unreadCount: 0 });
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to load notifications" });
   }
 };
 
+/**
+ * PUT /api/notifications/:id/read
+ */
 export const markAsRead = async (req, res) => {
   try {
-    await Notification.findByIdAndUpdate(req.params.id, { isRead: true });
-    return res.json({ success: true, message: "Marked as read" });
+    const { id } = req.params;
+
+    // Without this an unparseable id throws a CastError and surfaces as a 500.
+    if (!mongoose.isValidObjectId(id)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid notification id" });
+    }
+
+    // `recipient` in the filter IS the authorization check — someone else's
+    // notification simply won't match, so it cannot be modified.
+    const notification = await Notification.findOneAndUpdate(
+      { _id: id, recipient: req.user._id },
+      { isRead: true },
+      { returnDocument: "after" }
+    ).lean();
+
+    if (!notification) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Notification not found" });
+    }
+
+    return res.json({ success: true, data: notification });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    console.error("Error marking notification as read:", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to update notification" });
   }
 };
 
+/**
+ * PUT /api/notifications/read-all
+ */
 export const markAllAsRead = async (req, res) => {
   try {
-    const userId = req.user._id;
-    const recipientIds = [userId];
-
-    const patientDoc = await Patient.findOne({ $or: [{ user: userId }, { email: req.user.email }] });
-    if (patientDoc?._id) recipientIds.push(patientDoc._id);
-
-    const doctorDoc = await Doctor.findOne({ $or: [{ user: userId }, { email: req.user.email }] });
-    if (doctorDoc?._id) recipientIds.push(doctorDoc._id);
-
-    await Notification.updateMany(
-      { recipient: { $in: recipientIds }, isRead: false },
+    const result = await Notification.updateMany(
+      { recipient: req.user._id, isRead: false },
       { isRead: true }
     );
-    return res.json({ success: true, message: "All marked as read" });
+
+    return res.json({ success: true, modifiedCount: result.modifiedCount });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    console.error("Error marking all notifications as read:", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to update notifications" });
   }
 };

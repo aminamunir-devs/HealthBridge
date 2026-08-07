@@ -17,7 +17,7 @@ export default function PatientList({
           <p className="text-xs text-gray-500 mt-0.5">Manage and view registered hospital patients</p>
         </div>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
           {/* Search Input */}
           <input
             type="text"
@@ -41,13 +41,14 @@ export default function PatientList({
 
       {/* Patients Table */}
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm text-gray-600">
+        <table className="w-full text-left text-sm text-gray-600 min-w-[900px]">
           <thead className="bg-gray-50 text-xs font-semibold uppercase text-gray-500 border-b border-gray-100">
             <tr>
               <th className="px-6 py-3">Patient Name</th>
               <th className="px-6 py-3">Age</th>
               <th className="px-6 py-3">Gender</th>
               <th className="px-6 py-3">Contact</th>
+              <th className="px-6 py-3">Assigned Doctor</th>
               <th className="px-6 py-3">Medical History</th>
               <th className="px-6 py-3 text-right">Actions</th>
             </tr>
@@ -56,7 +57,7 @@ export default function PatientList({
             {loading ? (
               /* Loading State Indicator */
               <tr>
-                <td colSpan="6" className="px-6 py-8 text-center text-blue-600 font-medium">
+                <td colSpan="7" className="px-6 py-8 text-center text-blue-600 font-medium">
                   <div className="flex justify-center items-center gap-2">
                     <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
                     Loading patients...
@@ -80,6 +81,15 @@ export default function PatientList({
                     </span>
                   </td>
                   <td className="px-6 py-4">{patient.contact}</td>
+                  <td className="px-6 py-4">
+                    {patient.assignedDoctor?.name ? (
+                      <span className="text-gray-700">
+                        Dr. {patient.assignedDoctor.name}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400 italic">Unassigned</span>
+                    )}
+                  </td>
                   <td className="px-6 py-4 text-gray-400 italic">
                     {patient.medicalHistory || 'None recorded'}
                   </td>
@@ -92,7 +102,7 @@ export default function PatientList({
                     </button>
                     <button
                       onClick={() => onDelete(patient._id)}
-                      className="text-xs bg-red-50 hover:bg-red-100 text-red-600 font-semibold px-3 py-1.5 rounded-lg border border-red-200 transition cursor-pointer"
+                      className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-600 font-semibold px-3 py-1.5 rounded-lg border border-rose-200 transition cursor-pointer"
                     >
                       Delete
                     </button>
@@ -101,7 +111,7 @@ export default function PatientList({
               ))
             ) : (
               <tr>
-                <td colSpan="6" className="px-6 py-8 text-center text-gray-400">
+                <td colSpan="7" className="px-6 py-8 text-center text-gray-400">
                   No patient records found.
                 </td>
               </tr>

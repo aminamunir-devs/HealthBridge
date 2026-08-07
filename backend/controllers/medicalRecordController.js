@@ -6,7 +6,14 @@ import { createInvoiceForAppointment } from './invoiceController.js';
 
 export const createMedicalRecord = async (req, res) => {
   try {
-    const { appointmentId, diagnosis, prescribedMedicines, clinicalNotes } = req.body;
+    // The schema field is `notes`. Older clients sent `clinicalNotes`, which
+    // is not a schema path, so Mongoose silently dropped it — accept both.
+    const { appointmentId, diagnosis, prescribedMedicines } = req.body;
+    const notes = req.body.notes ?? req.body.clinicalNotes ?? '';
+
+    if (!diagnosis || !String(diagnosis).trim()) {
+      return res.status(400).json({ message: 'Diagnosis is required' });
+    }
 
     const appointment = await Appointment.findById(appointmentId).populate('doctor');
     if (!appointment) {
@@ -40,22 +47,48 @@ export const createMedicalRecord = async (req, res) => {
       });
     }
 
-    // Create Medical Record
+    // One visit, one record.
+    const existing = await MedicalRecord.findOne({ appointment: appointmentId }).lean();
+    if (existing) {
+      return res.status(409).json({
+        message: 'A medical record already exists for this appointment',
+      });
+    }
+
+    // Drop blank rows, then reject half-filled ones. Without this a medicine
+    // with a name but no dosage throws a ValidationError the user sees as
+    // "Server error" instead of being told what to fix.
+    const medicines = (prescribedMedicines || []).filter((med) =>
+      String(med?.name || '').trim()
+    );
+
+    const incomplete = medicines.find(
+      (med) => !String(med.dosage || '').trim() || !String(med.duration || '').trim()
+    );
+
+    if (incomplete) {
+      return res.status(400).json({
+        message: `Medicine "${incomplete.name}" needs both a dosage and a duration`,
+      });
+    }
+
     const medicalRecord = await MedicalRecord.create({
       appointment: appointmentId,
       patient: appointment.patient?._id || appointment.patient,
-      doctor: doctorDoc?._id || appointment.doctor,
+      doctor: doctorDoc?._id || appointment.doctor?._id || appointment.doctor,
       diagnosis,
-      prescribedMedicines,
-      clinicalNotes,
+      prescribedMedicines: medicines,
+      notes,
+      recordDate: new Date(),
     });
 
     // Update appointment status to COMPLETED
     appointment.status = 'completed';
     await appointment.save();
 
-    // Auto-generate invoice
-    await createInvoiceForAppointment(appointment._id, appointment.patient, appointment.doctor);
+    // Auto-generate the invoice for this completed visit. It reads the
+    // patient, doctor and consultation fee from the appointment itself.
+    await createInvoiceForAppointment(appointment._id);
 
     return res.status(201).json({
       success: true,
@@ -63,6 +96,10 @@ export const createMedicalRecord = async (req, res) => {
       data: medicalRecord,
     });
   } catch (error) {
+    // Bad input is the user's problem to fix, not a server fault.
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: error.message });
+    }
     return res.status(500).json({ message: `Server error: ${error.message}` });
   }
 };

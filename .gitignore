@@ -1,0 +1,24 @@
+# Dependencies are installed per folder, never committed
+node_modules/
+
+# Environment files hold secrets — use the .env.example files instead
+.env
+.env.local
+*.local
+
+# Build output
+dist/
+
+# Lockfiles belong in backend/ and frontend/, not at the repo root
+/package-lock.json
+
+# Jira screenshots kept locally for reference
+ticket/
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log

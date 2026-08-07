@@ -32,4 +32,9 @@ const notificationSchema = new mongoose.Schema(
   }
 );
 
+// The bell's two queries, one index each. Without these every poll is a full
+// collection scan.
+notificationSchema.index({ recipient: 1, createdAt: -1 }); // recent list
+notificationSchema.index({ recipient: 1, isRead: 1 }); // unread count
+
 export default mongoose.model("Notification", notificationSchema);
