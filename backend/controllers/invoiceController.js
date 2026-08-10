@@ -1,174 +1,466 @@
 import mongoose from "mongoose";
 import Invoice from "../models/Invoice.js";
+import Appointment from "../models/Appointment.js";
 import Patient from "../models/Patient.js";
 import Doctor from "../models/Doctor.js";
-import Appointment from "../models/Appointment.js";
+import { escapeRegex } from "../utils/helpers.js";
+import { getPagination, buildPaginationMeta } from "../utils/pagination.js";
+import {
+  notifyInvoiceCreated,
+  notifyInvoicePaid,
+} from "../utils/invoiceNotifications.js";
+import { recordAudit } from "../utils/auditLog.js";
 
-// Helper function to safely escape special characters in user input for RegExp
-const escapeRegex = (string) => {
-  return string ? string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : "";
-};
 
-export const createInvoiceForAppointment = async (appointmentId, patientId, doctorId, amount = 100) => {
-  try {
-    // Atomic upsert / check to prevent duplicate race conditions
-    const existing = await Invoice.findOne({ appointment: appointmentId });
-    if (existing) return existing;
+const buildAccessFilter = async (user) => {
+  const role = String(user?.role || "").toLowerCase();
 
-    const rawDoctorId = (doctorId?._id || doctorId)?.toString();
-    const rawPatientId = (patientId?._id || patientId)?.toString();
+  if (role === "admin") return {};
 
-    if (!rawDoctorId || !rawPatientId) {
-      console.error("Skipping invoice creation: Missing raw doctor or patient ID");
-      return null;
-    }
-
-    let resolvedDoctorId = mongoose.Types.ObjectId.isValid(rawDoctorId) ? new mongoose.Types.ObjectId(rawDoctorId) : null;
-    let resolvedPatientId = mongoose.Types.ObjectId.isValid(rawPatientId) ? new mongoose.Types.ObjectId(rawPatientId) : null;
-
-    if (!resolvedDoctorId) {
-      const doctorDoc = await Doctor.findOne({ user: rawDoctorId });
-      if (doctorDoc) resolvedDoctorId = doctorDoc._id;
-    }
-
-    if (!resolvedPatientId) {
-      const patientDoc = await Patient.findOne({ user: rawPatientId });
-      if (patientDoc) resolvedPatientId = patientDoc._id;
-    }
-
-    if (!resolvedDoctorId || !resolvedPatientId) {
-      console.error("Skipping invoice creation: Missing valid doctor or patient profile ID");
-      return null;
-    }
-
-    const invoice = await Invoice.create({
-      appointment: appointmentId,
-      patient: resolvedPatientId,
-      doctor: resolvedDoctorId,
-      amount,
-      subtotal: amount,
-      items: [{ description: "General Medical Consultation & Examination", amount }],
-    });
-
-    return invoice;
-  } catch (error) {
-    console.error("Error generating invoice:", error.message);
-    return null; // 6. Explicitly return null on failure
+  if (role === "doctor") {
+    const doctor = await Doctor.findOne({ user: user._id }).select("_id").lean();
+    return doctor ? { doctor: doctor._id } : null;
   }
+
+  if (role === "patient") {
+    const patient = await Patient.findOne({ user: user._id }).select("_id").lean();
+    return patient ? { patient: patient._id } : null;
+  }
+
+  return null;
 };
+
+const populateInvoice = (query) =>
+  query
+    .populate("patient", "name contact age gender")
+    .populate("doctor", "name specialization department")
+    .populate("appointment", "date timeSlot reason status");
+
 
 export const getInvoices = async (req, res) => {
   try {
-    const rawUserId = (req.user?.id || req.user?._id)?.toString();
-    const userRole = (req.user?.role || "").toLowerCase();
-
-    if (!rawUserId) {
-      return res.status(401).json({ message: "Unauthorized: Missing user context" });
+    const accessFilter = await buildAccessFilter(req.user);
+    if (!accessFilter) {
+      return res.status(403).json({ success: false, message: "No billing access" });
     }
 
-    const userObjId = mongoose.Types.ObjectId.isValid(rawUserId)
-      ? new mongoose.Types.ObjectId(rawUserId)
-      : null;
+    const { search, status, paymentMethod, from, to, sort } = req.query;
+    const { page, limit, skip } = getPagination(req.query);
 
-    // Build the database query dynamically rather than pulling everything into memory
-    let query = {};
+    const query = { ...accessFilter };
 
-    // 1. FAIL-CLOSED AUTHORIZATION
-    if (userRole === "admin" || userRole === "administrator") {
-      query = {}; // Admin sees all
-    } else if (userRole.includes("patient")) {
-      const cleanReqName = (req.user?.name || "").replace(/\s*\(Patient\)/i, '').trim();
-      const safeNameRegex = cleanReqName ? new RegExp(`^${escapeRegex(cleanReqName)}$`, "i") : null;
+    if (status) query.status = String(status).toLowerCase();
+    if (paymentMethod) query["payments.method"] = paymentMethod;
 
-      // Find linked patient profiles
-      const patientDocs = await Patient.find({
-        $or: [
-          ...(userObjId ? [{ user: userObjId }, { _id: userObjId }] : []),
-          ...(req.user?.email ? [{ email: req.user.email }] : []),
-          ...(safeNameRegex ? [{ name: safeNameRegex }] : [])
-        ]
-      }).select("_id");
-
-      const patientIds = patientDocs.map(p => p._id);
-      if (userObjId) patientIds.push(userObjId);
-
-      // Strict ID-based DB query
-      query = { patient: { $in: patientIds } };
-
-    } else if (userRole.includes("doctor")) {
-      const cleanReqDoctorName = (req.user?.name || "").replace(/\s*\(Doctor\)/i, '').trim();
-      const safeDoctorNameRegex = cleanReqDoctorName ? new RegExp(`^${escapeRegex(cleanReqDoctorName)}$`, "i") : null;
-
-      const doctorDocs = await Doctor.find({
-        $or: [
-          ...(userObjId ? [{ user: userObjId }, { _id: userObjId }] : []),
-          ...(req.user?.email ? [{ email: req.user.email }] : []),
-          ...(safeDoctorNameRegex ? [{ name: safeDoctorNameRegex }] : [])
-        ]
-      }).select("_id");
-
-      const doctorIds = doctorDocs.map(d => d._id);
-      if (userObjId) doctorIds.push(userObjId);
-
-      query = { doctor: { $in: doctorIds } };
-
-    } else {
-      // 🚨 FAIL-CLOSED DEFAULT: Unrecognized or missing roles get ZERO data
-      return res.status(403).json({ message: "Access denied: Unrecognized role" });
+    if (from || to) {
+      query.invoiceDate = {};
+      if (from) query.invoiceDate.$gte = new Date(from);
+      if (to) query.invoiceDate.$lte = new Date(to);
     }
 
-    // 4. Clean GET endpoint without side effects / DB writes inside handler
-    const invoices = await Invoice.find(query)
-      .populate("patient", "name email contact user")
-      .populate("doctor", "name specialization department user")
-      .populate("appointment", "date timeSlot reason")
-      .sort({ createdAt: -1 });
+    if (search) {
+      const textMatch = { $regex: escapeRegex(search), $options: "i" };
 
-    return res.status(200).json({ success: true, data: invoices });
+      
+      const [patients, doctors] = await Promise.all([
+        Patient.find({ name: textMatch }).select("_id").lean(),
+        Doctor.find({ name: textMatch }).select("_id").lean(),
+      ]);
+
+      query.$or = [
+        { invoiceNumber: textMatch },
+        { patient: { $in: patients.map((p) => p._id) } },
+        { doctor: { $in: doctors.map((d) => d._id) } },
+      ];
+    }
+
+    const sortOptions = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      highest: { grandTotal: -1 },
+      lowest: { grandTotal: 1 },
+    };
+
+    const [total, invoices] = await Promise.all([
+      Invoice.countDocuments(query),
+      populateInvoice(
+        Invoice.find(query)
+          .sort(sortOptions[sort] || sortOptions.newest)
+          .skip(skip)
+          .limit(limit)
+      ).lean(),
+    ]);
+
+    res.json({
+      success: true,
+      data: invoices,
+      pagination: buildPaginationMeta(total, page, limit),
+    });
   } catch (error) {
     console.error("Error fetching invoices:", error);
-    return res.status(500).json({ message: `Server error: ${error.message}` });
+    res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const payInvoice = async (req, res) => {
+/**
+ * GET /api/invoices/:id
+ */
+export const getInvoiceById = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { paymentMethod = "Credit Card" } = req.body;
-    const rawUserId = (req.user?.id || req.user?._id)?.toString();
-    const userRole = (req.user?.role || "").toLowerCase();
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid invoice id" });
+    }
 
-    const invoice = await Invoice.findById(id).populate("patient").populate("doctor");
+    const accessFilter = await buildAccessFilter(req.user);
+    if (!accessFilter) {
+      return res.status(403).json({ success: false, message: "No billing access" });
+    }
+
+    const invoice = await populateInvoice(
+      Invoice.findOne({ _id: req.params.id, ...accessFilter })
+    ).lean();
+
     if (!invoice) {
-      return res.status(404).json({ message: "Invoice not found" });
+      return res.status(404).json({ success: false, message: "Invoice not found" });
     }
 
-    // 3. Check state: Reject if already paid
-    if (invoice.status === "paid") {
-      return res.status(400).json({ message: "Invoice is already paid" });
+    res.json({ success: true, data: invoice });
+  } catch (error) {
+    console.error("Error fetching invoice:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Called automatically when a medical record is created, i.e. when the
+ * appointment is completed. Takes the appointment id and nothing else.
+ */
+export const createInvoiceForAppointment = async (appointmentId) => {
+  try {
+    const existing = await Invoice.findOne({ appointment: appointmentId }).lean();
+    if (existing) return existing; // never bill the same visit twice
+
+    const appointment = await Appointment.findById(appointmentId)
+      .populate("doctor", "name consultationFee")
+      .lean();
+
+    if (!appointment) {
+      console.warn(`Cannot invoice: appointment ${appointmentId} not found`);
+      return null;
     }
 
-    // 3. Check ownership / authorization
-    const isPatientOwner = invoice.patient?.user?.toString() === rawUserId || invoice.patient?._id?.toString() === rawUserId;
-    const isDoctorOwner = invoice.doctor?.user?.toString() === rawUserId || invoice.doctor?._id?.toString() === rawUserId;
-    const isAdmin = userRole === "admin" || userRole === "administrator";
+    const fee = appointment.doctor?.consultationFee ?? 100;
 
-    if (!isAdmin && !isPatientOwner && !isDoctorOwner) {
-      return res.status(403).json({ message: "Not authorized to pay or update this invoice" });
-    }
-
-    invoice.status = "paid";
-    invoice.paymentMethod = paymentMethod;
-    invoice.paymentDate = new Date();
+    const invoice = new Invoice({
+      appointment: appointment._id,
+      patient: appointment.patient,
+      doctor: appointment.doctor?._id || appointment.doctor,
+      items: [
+        {
+          description: `Consultation - Dr. ${appointment.doctor?.name || "Doctor"}`,
+          category: "Consultation",
+          quantity: 1,
+          unitPrice: fee,
+        },
+      ],
+    });
 
     await invoice.save();
 
-    return res.status(200).json({
-      success: true,
-      message: "Invoice marked as paid successfully",
-      data: invoice,
+    await recordAudit({
+      action: "invoice.auto_generated",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { appointment: String(appointmentId), grandTotal: invoice.grandTotal },
     });
+
+    await notifyInvoiceCreated(invoice);
+
+    return invoice;
   } catch (error) {
-    return res.status(500).json({ message: `Server error: ${error.message}` });
+    console.error("Error creating auto-invoice:", error.message);
+    return null;
+  }
+};
+
+/**
+ * POST /api/invoices  (Admin)
+ * Manual invoice creation.
+ */
+export const createInvoice = async (req, res) => {
+  try {
+    const {
+      patient,
+      doctor,
+      appointment,
+      items,
+      taxRate,
+      discountType,
+      discountValue,
+      dueDate,
+      notes,
+    } = req.body;
+
+    if (!patient || !doctor) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Patient and doctor are required" });
+    }
+
+    const invoice = new Invoice({
+      patient,
+      doctor,
+      appointment,
+      items,
+      taxRate,
+      discountType,
+      discountValue,
+      dueDate,
+      notes,
+    });
+
+    await invoice.save();
+
+    await recordAudit({
+      req,
+      action: "invoice.created",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { grandTotal: invoice.grandTotal, manual: true },
+    });
+
+    res.status(201).json({ success: true, data: invoice });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * PUT /api/invoices/:id  (Admin)
+ * Editing is only allowed while nothing has been paid.
+ */
+export const updateInvoice = async (req, res) => {
+  try {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    if (invoice.amountPaid > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot edit an invoice that has payments against it",
+      });
+    }
+
+    const editable = [
+      "items",
+      "taxRate",
+      "discountType",
+      "discountValue",
+      "dueDate",
+      "notes",
+    ];
+
+    editable.forEach((field) => {
+      if (req.body[field] !== undefined) invoice[field] = req.body[field];
+    });
+
+    await invoice.save(); // re-runs the totals hook
+
+    await recordAudit({
+      req,
+      action: "invoice.updated",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { grandTotal: invoice.grandTotal },
+    });
+
+    res.json({ success: true, data: invoice });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/invoices/:id/payments  (Admin)
+ * Records an offline payment. Send less than the balance for a partial one —
+ * the model works out whether that makes the invoice partially_paid or paid.
+ */
+export const recordPayment = async (req, res) => {
+  try {
+    const { amount, method, transactionId, note } = req.body;
+
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    if (["cancelled", "refunded"].includes(invoice.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot take payment on a ${invoice.status} invoice`,
+      });
+    }
+
+    const paymentAmount = Number(amount);
+    if (!paymentAmount || paymentAmount <= 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Payment amount must be greater than zero" });
+    }
+
+    if (paymentAmount > invoice.balanceDue) {
+      return res.status(400).json({
+        success: false,
+        message: `Payment exceeds the balance due of ${invoice.balanceDue}`,
+      });
+    }
+
+    invoice.payments.push({
+      amount: paymentAmount,
+      method: method || "Cash",
+      transactionId,
+      note,
+      recordedBy: req.user._id,
+    });
+
+    await invoice.save();
+
+    await recordAudit({
+      req,
+      action: "invoice.payment_recorded",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: {
+        amount: paymentAmount,
+        method: method || "Cash",
+        transactionId,
+        balanceAfter: invoice.balanceDue,
+      },
+    });
+
+    if (invoice.status === "paid") {
+      await notifyInvoicePaid(invoice);
+    }
+
+    res.json({ success: true, data: invoice, message: "Payment recorded" });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * PUT /api/invoices/:id/cancel  (Admin)
+ */
+export const cancelInvoice = async (req, res) => {
+  try {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    if (invoice.amountPaid > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Refund the payments before cancelling this invoice",
+      });
+    }
+
+    invoice.status = "cancelled";
+    await invoice.save();
+
+    await recordAudit({
+      req,
+      action: "invoice.cancelled",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { grandTotal: invoice.grandTotal },
+    });
+
+    res.json({ success: true, data: invoice, message: "Invoice cancelled" });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/invoices/:id/refund  (Admin)
+ * Records the refund against the invoice. Refunding the money itself through
+ * Stripe is handled separately.
+ */
+export const refundInvoice = async (req, res) => {
+  try {
+    const { note } = req.body;
+
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    if (invoice.amountPaid <= 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Nothing has been paid on this invoice" });
+    }
+
+    invoice.status = "refunded";
+    invoice.notes = [invoice.notes, note].filter(Boolean).join("\n");
+
+    await invoice.save();
+
+    await recordAudit({
+      req,
+      action: "invoice.refunded",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { amount: invoice.amountPaid, note },
+    });
+
+    res.json({ success: true, data: invoice, message: "Invoice marked as refunded" });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * DELETE /api/invoices/:id  (Admin)
+ * Only unpaid invoices can be deleted; everything else must be cancelled so
+ * the record survives for auditing.
+ */
+export const deleteInvoice = async (req, res) => {
+  try {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    if (invoice.amountPaid > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot delete an invoice with payments. Cancel or refund it instead.",
+      });
+    }
+
+    await invoice.deleteOne();
+
+    await recordAudit({
+      req,
+      action: "invoice.deleted",
+      entityType: "Invoice",
+      entityId: invoice._id,
+      entityLabel: invoice.invoiceNumber,
+      details: { grandTotal: invoice.grandTotal },
+    });
+
+    res.json({ success: true, message: "Invoice deleted" });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 };

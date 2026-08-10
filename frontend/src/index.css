@@ -1,1 +1,44 @@
 @import "tailwindcss";
+
+/* Small fade + slide used by the notification dropdown */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dropdown-animation {
+  animation: fadeIn 0.12s ease-out;
+}
+
+/* Printing an invoice: hide the whole app, then show only the invoice body.
+   The user picks "Save as PDF" in the print dialog to download it. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

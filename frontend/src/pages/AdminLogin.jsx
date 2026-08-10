@@ -54,7 +54,7 @@ export default function AdminLogin({ onLoginSuccess }) {
         </div>
 
         {error && (
-          <div className="bg-red-50 text-red-600 text-xs p-3 rounded-lg mb-4 border border-red-100 text-center font-medium">
+          <div className="bg-rose-50 text-rose-600 text-xs p-3 rounded-lg mb-4 border border-rose-100 text-center font-medium">
             {error}
           </div>
         )}

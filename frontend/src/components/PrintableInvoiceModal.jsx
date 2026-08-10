@@ -1,153 +1,207 @@
+const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+const formatDate = (value) =>
+  value ? new Date(value).toLocaleDateString() : "-";
 
-
+/**
+ * Full invoice view. "Print / Save as PDF" opens the browser print dialog,
+ * where the user can either print or choose "Save as PDF" as the destination.
+ * The `print-area` / `no-print` classes in index.css hide everything else.
+ */
 export default function PrintableInvoiceModal({ invoice, onClose }) {
   if (!invoice) return null;
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const formattedDate = invoice.createdAt
-    ? new Date(invoice.createdAt).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      })
-    : new Date().toLocaleDateString();
-
-  const formattedPaymentDate = invoice.paymentDate
-    ? new Date(invoice.paymentDate).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      })
-    : "N/A";
-
-  const subtotal = Number(invoice.subtotal || invoice.amount || 100);
-  const tax = Number(invoice.tax || 0);
-  const discount = Number(invoice.discount || 0);
-  const total = Number(invoice.amount || subtotal + tax - discount);
-
-  const lineItems = invoice.items && invoice.items.length > 0
-    ? invoice.items
-    : [
-        { description: "General Medical Consultation & Examination", amount: subtotal },
-      ];
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-8 space-y-6 print:p-0 print:shadow-none">
-        
-        {/* Header Controls */}
-        <div className="flex justify-between items-center border-b pb-4 print:hidden">
-          <h2 className="text-xl font-bold text-gray-800">Official Tax Invoice</h2>
-          <div className="space-x-2">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] flex flex-col">
+        {/* Toolbar — hidden when printing */}
+        <div className="no-print flex justify-between items-center px-6 py-4 border-b border-gray-100">
+          <h2 className="text-lg font-bold text-gray-900">
+            Invoice {invoice.invoiceNumber}
+          </h2>
+          <div className="flex items-center gap-2">
             <button
-              onClick={handlePrint}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm rounded-lg shadow transition-colors"
+              onClick={() => window.print()}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
-              🖨️ Print / Download PDF
+              Print / Save as PDF
             </button>
             <button
               onClick={onClose}
-              className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium text-sm rounded-lg transition-colors"
+              className="px-4 py-2 border border-gray-300 text-sm font-medium text-gray-600 rounded-lg hover:bg-gray-50 cursor-pointer"
             >
               Close
             </button>
           </div>
         </div>
 
-        {/* Receipt Body */}
-        <div className="space-y-6">
+        {/* Everything below is what actually prints */}
+        <div className="print-area overflow-y-auto p-8 text-sm text-gray-700">
+          {/* Clinic header */}
           <div className="flex justify-between items-start border-b border-gray-200 pb-6">
             <div>
-              <h1 className="text-2xl font-bold text-blue-600">HealthBridge Hospital</h1>
-              <p className="text-xs text-gray-500 mt-1">123 Health Sciences Blvd, Medical District</p>
-              <p className="text-xs text-gray-500">Contact: billing@healthbridge.com | +1 (800) 555-0199</p>
-              <p className="text-xs text-gray-500">Tax ID: HB-9948201-X</p>
+              <h1 className="text-2xl font-bold text-blue-600">HealthBridge</h1>
+              <p className="text-xs text-gray-500 mt-1">
+                Hospital Management System
+                <br />
+                billing@healthbridge.com
+              </p>
             </div>
             <div className="text-right">
+              <p className="text-xs uppercase font-bold text-gray-400">Invoice</p>
+              <p className="font-mono font-bold text-gray-900">
+                {invoice.invoiceNumber}
+              </p>
               <span
-                className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide mb-2 ${
+                className={`inline-block mt-2 px-2.5 py-1 rounded-full text-xs font-semibold ${
                   invoice.status === "paid"
-                    ? "bg-green-100 text-green-800 border border-green-300"
-                    : "bg-yellow-100 text-yellow-800 border border-yellow-300"
+                    ? "bg-green-100 text-green-700"
+                    : invoice.status === "cancelled" || invoice.status === "refunded"
+                    ? "bg-gray-100 text-gray-600"
+                    : "bg-amber-100 text-amber-700"
                 }`}
               >
-                {invoice.status || "PENDING"}
+                {String(invoice.status || "pending").replace("_", " ").toUpperCase()}
               </span>
-              <p className="text-sm font-semibold text-gray-700">
-                Invoice #: <span className="font-mono text-blue-600">HB-INV-{invoice._id?.slice(-6).toUpperCase()}</span>
+            </div>
+          </div>
+
+          {/* Parties and dates */}
+          <div className="grid grid-cols-2 gap-6 py-6 border-b border-gray-200">
+            <div>
+              <p className="text-xs uppercase font-bold text-gray-400 mb-1">Billed To</p>
+              <p className="font-semibold text-gray-900">
+                {invoice.patient?.name || "-"}
               </p>
-              <p className="text-xs text-gray-500">Issued: {formattedDate}</p>
+              <p className="text-xs text-gray-500">{invoice.patient?.contact || ""}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs uppercase font-bold text-gray-400 mb-1">Doctor</p>
+              <p className="font-semibold text-gray-900">
+                Dr. {invoice.doctor?.name || "-"}
+              </p>
+              <p className="text-xs text-gray-500">
+                {invoice.doctor?.specialization || ""}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-gray-500">
+                <strong>Invoice date:</strong> {formatDate(invoice.invoiceDate)}
+              </p>
+              <p className="text-xs text-gray-500">
+                <strong>Due date:</strong> {formatDate(invoice.dueDate)}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-gray-500">
+                <strong>Appointment:</strong> {formatDate(invoice.appointment?.date)}{" "}
+                {invoice.appointment?.timeSlot || ""}
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-6 bg-gray-50 p-4 rounded-lg text-sm border border-gray-100">
-            <div>
-              <p className="text-xs font-bold text-gray-400 uppercase">Billed To (Patient)</p>
-              <p className="font-semibold text-gray-800 mt-1">{invoice.patient?.name || "Patient"}</p>
-              <p className="text-xs text-gray-600">{invoice.patient?.email || "N/A"}</p>
-              <p className="text-xs text-gray-600">Phone: {invoice.patient?.contact || "N/A"}</p>
-            </div>
-            <div>
-              <p className="text-xs font-bold text-gray-400 uppercase">Attending Doctor</p>
-              <p className="font-semibold text-gray-800 mt-1">Dr. {invoice.doctor?.name || "Practitioner"}</p>
-              <p className="text-xs text-gray-600">Dept: {invoice.doctor?.department || "General Medicine"}</p>
-              <p className="text-xs text-gray-600">Spec: {invoice.doctor?.specialization || "Clinical Consultation"}</p>
-            </div>
-          </div>
-
-          <div>
-            <table className="w-full text-left text-sm border-collapse">
-              <thead>
-                <tr className="bg-gray-100 text-gray-600 font-semibold text-xs uppercase border-b">
-                  <th className="p-3">Service / Description</th>
-                  <th className="p-3 text-right">Amount</th>
+          {/* Line items */}
+          <table className="w-full my-6">
+            <thead>
+              <tr className="border-b border-gray-200 text-xs uppercase text-gray-400">
+                <th className="text-left py-2">Description</th>
+                <th className="text-left py-2">Category</th>
+                <th className="text-right py-2">Qty</th>
+                <th className="text-right py-2">Unit Price</th>
+                <th className="text-right py-2">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(invoice.items || []).map((item, index) => (
+                <tr key={index} className="border-b border-gray-100">
+                  <td className="py-2.5 font-medium text-gray-900">
+                    {item.description}
+                  </td>
+                  <td className="py-2.5 text-gray-500 text-xs">{item.category}</td>
+                  <td className="py-2.5 text-right">{item.quantity}</td>
+                  <td className="py-2.5 text-right">{money(item.unitPrice)}</td>
+                  <td className="py-2.5 text-right font-medium">{money(item.total)}</td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {lineItems.map((item, idx) => (
-                  <tr key={idx}>
-                    <td className="p-3 text-gray-800">{item.description}</td>
-                    <td className="p-3 text-right font-medium text-gray-800">${Number(item.amount || 0).toFixed(2)}</td>
+              ))}
+            </tbody>
+          </table>
+
+          {/* Totals */}
+          <div className="flex justify-end">
+            <div className="w-64 space-y-1.5">
+              <div className="flex justify-between text-gray-600">
+                <span>Subtotal</span>
+                <span>{money(invoice.subtotal)}</span>
+              </div>
+              {invoice.discountAmount > 0 && (
+                <div className="flex justify-between text-gray-600">
+                  <span>Discount</span>
+                  <span>-{money(invoice.discountAmount)}</span>
+                </div>
+              )}
+              {invoice.taxAmount > 0 && (
+                <div className="flex justify-between text-gray-600">
+                  <span>Tax ({invoice.taxRate}%)</span>
+                  <span>{money(invoice.taxAmount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-gray-200 pt-2 font-bold text-gray-900 text-base">
+                <span>Grand Total</span>
+                <span>{money(invoice.grandTotal)}</span>
+              </div>
+              <div className="flex justify-between text-green-600">
+                <span>Paid</span>
+                <span>{money(invoice.amountPaid)}</span>
+              </div>
+              <div className="flex justify-between font-semibold text-gray-900">
+                <span>Balance Due</span>
+                <span>{money(invoice.balanceDue)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Payment history */}
+          {invoice.payments?.length > 0 && (
+            <div className="mt-8 pt-4 border-t border-gray-200">
+              <p className="text-xs uppercase font-bold text-gray-400 mb-2">
+                Payment History
+              </p>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-gray-400">
+                    <th className="text-left py-1">Date</th>
+                    <th className="text-left py-1">Method</th>
+                    <th className="text-left py-1">Transaction</th>
+                    <th className="text-right py-1">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="grid grid-cols-2 gap-6 pt-4 border-t border-gray-200">
-            <div className="space-y-1 text-xs text-gray-600 bg-blue-50 p-3 rounded-lg border border-blue-100">
-              <p className="font-bold text-blue-900 text-sm mb-1">Payment Details</p>
-              <p><span className="font-medium">Payment Method:</span> {invoice.paymentMethod || "Unpaid"}</p>
-              <p><span className="font-medium">Payment Date:</span> {formattedPaymentDate}</p>
-              <p><span className="font-medium">Status:</span> {invoice.status === 'paid' ? 'Completed' : 'Pending Administrative Confirmation'}</p>
+                </thead>
+                <tbody>
+                  {invoice.payments.map((payment, index) => (
+                    <tr key={index} className="border-t border-gray-100">
+                      <td className="py-1.5">{formatDate(payment.paidAt)}</td>
+                      <td className="py-1.5">{payment.method}</td>
+                      <td className="py-1.5 font-mono text-gray-500">
+                        {payment.transactionId || "-"}
+                      </td>
+                      <td className="py-1.5 text-right font-medium">
+                        {money(payment.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          )}
 
-            <div className="space-y-2 text-right text-sm">
-              <div className="flex justify-between text-gray-600">
-                <span>Subtotal:</span>
-                <span>${subtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-gray-600">
-                <span>Tax / VAT (0%):</span>
-                <span>${tax.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-gray-600">
-                <span>Discount:</span>
-                <span>-${discount.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between font-bold text-lg text-gray-900 pt-2 border-t">
-                <span>Total Due:</span>
-                <span className="text-blue-600">${total.toFixed(2)}</span>
-              </div>
+          {invoice.notes && (
+            <div className="mt-6 text-xs text-gray-500">
+              <strong>Notes:</strong> {invoice.notes}
             </div>
-          </div>
+          )}
 
-          <div className="text-center pt-6 border-t border-gray-100 text-xs text-gray-400">
-            Thank you for choosing HealthBridge Medical Center. For payment queries, contact support@healthbridge.com.
-          </div>
+          <p className="mt-8 text-center text-xs text-gray-400">
+            Thank you for choosing HealthBridge.
+          </p>
         </div>
       </div>
     </div>

@@ -15,6 +15,8 @@ const patientSchema = new mongoose.Schema(
     age: {
       type: Number,
       required: [true, "Please enter your age"],
+      min: [0, "Age cannot be negative"],
+      max: [130, "Please enter a realistic age"],
     },
     gender: {
       type: String,

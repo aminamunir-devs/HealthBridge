@@ -6,7 +6,7 @@ export default function DeleteModal({ isOpen, onClose, onConfirm }) {
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex justify-center items-center p-4 z-50">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-6 text-center border border-gray-100">
-        <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4 text-xl font-bold">
+        <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4 text-xl font-bold">
           !
         </div>
 
@@ -29,7 +29,7 @@ export default function DeleteModal({ isOpen, onClose, onConfirm }) {
 
           <button
             onClick={onConfirm}
-            className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition shadow-sm cursor-pointer"
+            className="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-sm cursor-pointer"
           >
             Confirm Delete
           </button>

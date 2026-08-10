@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 
 const doctorSchema = new mongoose.Schema(
   {
-    // ADD THIS MISSING FIELD:
+   
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -38,6 +38,12 @@ const doctorSchema = new mongoose.Schema(
     availability: {
       type: [String],
       default: ["Mon-Fri: 9:00 AM - 5:00 PM"],
+    },
+    
+    consultationFee: {
+      type: Number,
+      default: 100,
+      min: 0,
     },
   },
   { timestamps: true }
