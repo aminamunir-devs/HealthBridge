@@ -8,6 +8,7 @@ import PatientDashboard from './pages/PatientDashboard';
 import DoctorPage from './pages/DoctorPage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import BillingPage from "./pages/BillingPage";
+import AdminDashboard from "./pages/AdminDashboard"; // 👈 Import AdminDashboard
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -23,10 +24,10 @@ export default function App() {
     }
   });
 
-  // State to handle tab/page navigation
+ 
   const [activeTab, setActiveTab] = useState('dashboard');
 
-  // Check if current URL is '/admin'
+ 
   const isAdminRoute = window.location.pathname === '/admin';
 
   const handleLoginSuccess = (userData) => {
@@ -37,12 +38,11 @@ export default function App() {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);
-    window.location.pathname = '/'; // Reset path on logout
+    window.location.pathname = '/'; 
   };
 
-  // 1. Unauthenticated Views
+ 
   if (!user) {
-    // Admin login ONLY if accessed directly via http://localhost:5173/admin
     if (isAdminRoute) {
       return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-between">
@@ -51,12 +51,15 @@ export default function App() {
       );
     }
 
-    // Standard Login for Doctors & Patients (No Admin link!)
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
-  // Helper to render active view based on tab and user role
+
   const renderContent = () => {
+    if (activeTab === 'dashboard' && user.role === 'Admin') {
+      return <AdminDashboard user={user} />;
+    }
+
     if (activeTab === 'appointments') {
       return <AppointmentsPage user={user} />;
     }
@@ -73,13 +76,12 @@ export default function App() {
       return <BillingPage user={user} />;
     }
 
-    // Default views by role
-    if (user.role === 'Admin') return <DoctorPage user={user} />;
+  
+    if (user.role === 'Admin') return <AdminDashboard user={user} />; // 👈 Default for Admin is Dashboard!
     if (user.role === 'Doctor') return <PatientPage user={user} />;
     return <PatientDashboard user={user} />;
   };
 
-  // 2. Authenticated Views
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 text-gray-800">
       <Header
